@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Pair WhatsApp sender",
-        "description": "Enter the sender account's international phone number. The account must already belong to the destination group.",
+        "description": "Enter the paired sender's international phone number. For another destination, enter the same number; no new pairing is needed.",
         "data": {"phone": "Sender phone number"}
       },
       "confirm": {
@@ -15,6 +15,15 @@
         "title": "Choose WhatsApp group",
         "description": "Select the group that should receive Home Assistant notifications.",
         "data": {"group": "Group"}
+      },
+      "contact": {
+        "title": "Choose WhatsApp contact",
+        "description": "Select a contact synced by the paired WhatsApp account.",
+        "data": {"contact": "Contact"}
+      },
+      "destination": {
+        "title": "Choose a destination type",
+        "menu_options": {"group": "Group", "contact": "Contact"}
       }
     },
     "error": {
@@ -23,11 +32,24 @@
       "pairing_failed": "Pairing failed. Retry setup and check the phone.",
       "pairing_pending": "Pairing has not finished. Confirm on the phone, then submit again.",
       "group_refresh_failed": "Could not refresh joined groups. Check the connection and retry.",
-      "no_groups": "No joined groups were found for this sender."
+      "no_groups": "No joined groups were found for this sender.",
+      "contact_refresh_failed": "Could not refresh synced contacts. Check the connection and retry.",
+      "no_contacts": "No synced contacts were found for this sender.",
+      "own_contact": "Choose another contact, not the paired sender."
     },
     "abort": {
-      "already_configured": "This WhatsApp sender is already configured.",
+      "already_configured": "This WhatsApp destination is already configured.",
       "reauth_successful": "WhatsApp sender re-paired."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Allowed private media hosts",
+        "description": "Optional comma-separated hostnames or IP addresses for direct private-LAN media URLs. Public URLs must use HTTPS; redirects are not followed.",
+        "data": {"allowed_media_hosts": "Allowed hosts"}
+      }
+    },
+    "error": {"invalid_media_host": "Enter exact hostnames or IP addresses, without schemes, ports, or wildcards."}
   }
 }

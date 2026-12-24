@@ -1,4 +1,4 @@
-"""Home Assistant integration for send-only WhatsApp notifications."""
+"""Home Assistant integration for WhatsApp notifications."""
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -6,9 +6,38 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .client import WacliClient, WacliError
+from .const import (
+    CONF_GROUP_JID, CONF_GROUP_NAME, CONF_SENDER_HASH, CONF_TARGET_JID,
+    CONF_TARGET_NAME, CONF_TARGET_TYPE, DOMAIN, TARGET_GROUP,
+)
 from .installer import InstallError, installed_binary, paths
+from .services import register_media_action
 
 PLATFORMS = [Platform.NOTIFY]
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the media action once, independently of destination count."""
+    register_media_action(hass)
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Keep the existing group's entity ID and paired store while unlocking new entries."""
+    if entry.version != 1:
+        return entry.version == 2
+    jid = entry.data.get(CONF_GROUP_JID)
+    if not isinstance(jid, str) or not isinstance(entry.data.get(CONF_SENDER_HASH), str):
+        return False
+    hass.config_entries.async_update_entry(
+        entry,
+        data={CONF_TARGET_TYPE: TARGET_GROUP, CONF_TARGET_JID: jid,
+              CONF_TARGET_NAME: entry.data.get(CONF_GROUP_NAME, jid),
+              CONF_SENDER_HASH: entry.data[CONF_SENDER_HASH]},
+        unique_id=f"{TARGET_GROUP}:{jid}",
+        version=2,
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -20,7 +49,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except OSError as exc:
         raise ConfigEntryNotReady("wacli binary or private store is unavailable") from exc
     _binary, store = paths(hass.config.config_dir)
-    client = WacliClient(binary, store)
+    runtime = hass.data.setdefault(DOMAIN, {})
+    client = runtime.get("client")
+    if client is None:
+        client = WacliClient(binary, store)
+        runtime["client"] = client
     try:
         if not await client.authenticated():
             raise ConfigEntryAuthFailed("WhatsApp pairing is required")
@@ -32,5 +65,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload the notify entity; no persistent process exists in v1."""
+    """Unload one notify entity without removing the shared sender session."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

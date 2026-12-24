@@ -1,0 +1,39 @@
+send_media:
+  name: Send WhatsApp media
+  description: Send one file to the selected configured WhatsApp destination.
+  fields:
+    entity_id:
+      name: Destination
+      description: WhatsApp notify entity to receive the media.
+      required: true
+      selector:
+        entity:
+          domain: notify
+    source:
+      name: Source
+      description: HA media-source ID, allowed local file path, or direct URL.
+      required: true
+      selector:
+        text:
+    caption:
+      name: Caption
+      selector:
+        text:
+          multiline: true
+    mode:
+      name: WhatsApp media mode
+      description: Image and video are inline; document is an attachment.
+      default: auto
+      selector:
+        select:
+          options:
+            - auto
+            - image
+            - video
+            - audio
+            - document
+    filename:
+      name: Display filename
+      description: Optional filename shown for an attachment.
+      selector:
+        text:

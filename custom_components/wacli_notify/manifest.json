@@ -7,5 +7,6 @@
   "codeowners": ["@mike-dubman"],
   "config_flow": true,
   "integration_type": "service",
-  "requirements": []
+  "requirements": [],
+  "dependencies": ["media_source"]
 }

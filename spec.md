@@ -40,28 +40,46 @@ non-production Home Assistant instance before deploying to a primary instance.
 - Preserve WhatsApp's lightweight formatting in text messages; version 1 does
   not render HTML or convert arbitrary Markdown into WhatsApp syntax.
 
-### Version 2: outbound media and inbound messages
+### Version 2: multiple destinations and outbound media
 
-- Add inline image/video messages with captions and downloadable document
-  attachments; decide whether audio is in scope during version 2 review.
-- Accept HA media sources, approved local files, and explicit HTTP(S) media
-  URLs. A media URL is an input to fetch and send, not merely a text link or
-  a WhatsApp link preview.
-- Resolve or fetch media to a local file that `wacli send file` can read.
-  Constrain readable paths, URL destinations and redirects, file types, sizes,
-  and download time; clean up temporary files after sending. Private-LAN camera
-  URLs require explicit allowlisting rather than a blanket private-network
-  exception. Do not expose credentials through URL strings or logs.
-- Keep the same approved destinations, pairing, and send-failure rules as
-  version 1. Media upload failures must not be reported as successful sends.
+- Keep one paired sender and one private `wacli` store per HA instance. Allow
+  multiple config entries, each bound to one approved group JID or one contact
+  chosen from the paired account's synced contacts. Reject duplicate destination
+  entries and a second sender. Each entry owns one stable notify entity; existing
+  group entries migrate without changing their entity unique ID or pairing.
+- Text continues through `notify.send_message`, targeting the entity for that
+  destination. Home Assistant's notify action has no media fields, so register
+  `wacli_notify.send_media` with one notify `entity_id`, one `source`, optional
+  caption, optional safe filename, and mode `auto|image|video|audio|document`.
+  Image/video modes appear inline in WhatsApp; document mode is an attachment.
+  The action must never accept an arbitrary recipient override.
+- `source` may be an HA `media-source://` identifier, an HA-allowed local path,
+  or a URL. Copy it to a private temporary file before invoking `wacli send
+  file`, enforce a 20 MiB cap and bounded fetch/send time, and delete the
+  temporary file in `finally`. Never log the URL, path, caption, or contact JID.
+- Public URLs require HTTPS. Private-LAN HTTP(S) hosts require an exact host
+  entry in that destination's options; no wildcards, credentials in URLs, or
+  redirects. Block loopback, link-local, multicast and unspecified addresses.
+  Resolve the host through a connector that pins and checks the chosen IP so
+  DNS rebinding cannot bypass the rule. Never fetch arbitrary URLs from
+  WhatsApp messages or untrusted inbound content.
+- Share one client and send lock across entries. On re-pair, preserve every
+  destination and reload entries so unavailable notify entities recover.
+  Removing one entry must not remove the shared paired store. A send timeout
+  remains an unknown outcome, not an automatic retry.
+- This release adds outbound media only. Inbound messages, replies and media
+  receipt processing remain separate work requiring review.
+
+### Future inbound release
+
 - Add a supervised inbound listener that normalizes received WhatsApp messages
-  into HA events. Version 2 must not execute commands or send automatic replies
-  without a separate security review. Specify reconnect, backlog, and message
-  retention behavior before implementing the listener.
+  into HA events. Do not execute commands or send automatic replies without a
+  separate security review. Specify reconnect, backlog, and message retention
+  behavior before implementing the listener.
 
 ### Future version: two-way commands and replies
 
-- Build on version 2's inbound events, preserving transport-specific event
+- Build on the future inbound events, preserving transport-specific event
   data and sender identity for authorization.
 - Follow a transport-neutral command architecture: incoming transport event ->
   authorization and deduplication -> HA automation or shared command handler ->
@@ -203,7 +221,8 @@ cover those cases reliably. Confirm this policy before production use.
 
 - Use a calendar version in `YYYY.MM.DD` form in `manifest.json` and in packaged
   binary metadata. The stable release tag is `vYYYY.MM.DD`; a PR beta uses
-  `vYYYY.MM.DD-pr<PR>-<run>` so each passing PR run gets a distinct prerelease.
+  `vYYYY.MM.DD-beta.pr<PR>.g<commit12>.r<run>` so each passing PR run identifies
+  its source commit. Older `-pr<PR>-<run>` beta tags remain promotable.
 - A release package must reject malformed dates or a tag that does not match
   the manifest version. Publish at most one stable release for a given date.
 - Beta creation uses read-only PR CI followed by a trusted artifact publisher.
