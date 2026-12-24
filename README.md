@@ -21,14 +21,14 @@ planned for a future release. See the [spec](spec.md) for the design and the
 
 ## Install
 
-1. In [HACS](https://www.hacs.xyz/), open the menu (three dots) and select
-   **Custom repositories**. Add
-   `https://github.com/mike-dubman/hass-whatsup-wacli-notifier` with type
-   **Integration**.
-2. Open **hass-whatsup-wacli-notifier** in HACS and select **Download**. Choose
-   a release, then restart Home Assistant.
-3. In Home Assistant, open **Settings > Devices & services > Add integration**
-   and select **hass-whatsup-wacli-notifier**.
+1. In Home Assistant, open **Settings > Marketplace > Add from link**. Enter
+   `https://github.com/mike-dubman/hass-whatsup-wacli-notifier` and select
+   **Add**. Connect your GitHub account if the Marketplace prompts you.
+2. Open **hass-whatsup-wacli-notifier** in the Marketplace and select
+   **Install**. Confirm the version and select **Install** again.
+3. If setup does not open after installation, go to
+   **Settings > Devices & services > Add integration** and select
+   **hass-whatsup-wacli-notifier**. Restart Home Assistant first if prompted.
 4. Enter the sender phone number in international format, complete pairing on
    that phone, and select a WhatsApp group the sender has joined.
 5. Send a test message with
