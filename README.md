@@ -56,8 +56,11 @@ action: notify.send_message
 target:
   entity_id: notify.whatsapp_home
 data:
-  message: "The garage door is open."
+  message: "\U0001F6A8 The garage door is open."
 ```
+
+The `\U0001F6A8` YAML escape sends a siren emoji. Unicode emoji also work in
+media captions.
 
 ### Inline image
 
@@ -68,12 +71,25 @@ action: wacli_notify.send_media
 data:
   entity_id: notify.whatsapp_home
   source: media-source://media_source/local/camera.jpg
-  caption: Camera snapshot
   mode: image
 ```
 
 For inline video, use a video file and `mode: video`. For audio, use
 `mode: audio` with an audio file. If `mode` is omitted, it defaults to `auto`.
+
+### Text and media together
+
+Add `caption` to send text with one image, video, or document in the same
+WhatsApp message:
+
+```yaml
+action: wacli_notify.send_media
+data:
+  entity_id: notify.whatsapp_home
+  source: /media/camera.jpg
+  mode: image
+  caption: "\U0001F6A8 Motion detected at the gate. See the snapshot."
+```
 
 ### File attachment
 
@@ -107,3 +123,6 @@ Public media URLs must use HTTPS and do not need an allowlist entry. Media is
 limited to 20 MiB; redirects and URLs with credentials are rejected. The media
 action sends to exactly one configured notify entity and does not accept a
 recipient override.
+
+Stickers are not currently exposed by this integration. Upstream `wacli` has a
+separate sticker command; `wacli_notify.send_media` does not invoke it.
