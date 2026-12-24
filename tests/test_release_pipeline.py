@@ -73,6 +73,10 @@ class PipelineTests(unittest.TestCase):
             paths[2].write_text(json.dumps(pr), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "current open PR head"):
                 check_beta(*paths, directory)
+            candidate["sha"] = "b" * 40
+            paths[0].write_text(json.dumps(candidate), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Release metadata does not match"):
+                check_beta(*paths, directory)
 
     def test_release_notes_require_dated_section(self):
         changelog = "# Changelog\n\n## 2026.12.24\n\n- First release.\n\n## 2026.12.25\n\n- Next.\n"
