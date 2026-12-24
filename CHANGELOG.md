@@ -1,16 +1,15 @@
 # Changelog
 
-## Unreleased
-
-- Multiple WhatsApp destinations, each with its own notify entity, using one paired sender.
-- Select joined groups or synced contacts in Home Assistant; existing group entries migrate in place.
-- `wacli_notify.send_media` sends images, video, audio, or documents from approved HA media sources, local files, or bounded URLs.
-- Per-destination exact-host allowlisting for private-LAN media URLs.
-
 ## 2026.12.24
 
-- Initial send-only Home Assistant notify entity for one WhatsApp group.
-- Phone-code pairing and reauthentication through the Home Assistant UI.
+- Native Home Assistant notify entities for joined WhatsApp groups and synced
+  contacts, sharing one paired sender.
+- Phone-code pairing and reauthentication through the Home Assistant UI;
+  existing group entries migrate without changing their notify entity IDs.
+- Text through `notify.send_message` and images, video, audio, or documents
+  through `wacli_notify.send_media`, with a 20 MiB limit.
+- HA media sources, approved local files, public HTTPS URLs, and exact-host
+  allowlisting for private-LAN media URLs.
 - Plain-text validation, bounded CLI calls, and explicit ambiguous-send errors.
 - Pinned static Linux amd64 `wacli` build with SHA-256 verification and persistent session storage.
 - Local integration icon for Home Assistant's Devices & services UI.
