@@ -11,15 +11,27 @@ from datetime import date
 
 def version_from_tag(tag: str, channel: str = "stable") -> str:
     """Require a dated stable tag or a PR beta tag for the chosen channel."""
-    suffix = r"-pr[1-9]\d*-[1-9]\d*" if channel == "beta" else ""
     if channel not in ("stable", "beta"):
         raise ValueError("Release channel must be stable or beta")
+    suffix = (
+        r"(?:-beta\.pr[1-9]\d*\.g[0-9a-f]{12}\.r[1-9]\d*|-pr[1-9]\d*-[1-9]\d*)"
+        if channel == "beta" else ""
+    )
     match = re.fullmatch(rf"v(\d{{4}})\.(\d{{2}})\.(\d{{2}}){suffix}", tag)
     if match is None:
         raise ValueError("Release tag does not match its channel's YYYY.MM.DD format")
     year, month, day = map(int, match.groups())
     date(year, month, day)
     return f"{year:04d}.{month:02d}.{day:02d}"
+
+
+def beta_tag(version: str, pr_number: int, commit_sha: str, run_id: int) -> str:
+    """Name a beta with its PR, source commit, and unique workflow run."""
+    if pr_number < 1 or run_id < 1 or not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+        raise ValueError("Invalid beta PR, commit, or run")
+    tag = f"v{version}-beta.pr{pr_number}.g{commit_sha[:12]}.r{run_id}"
+    version_from_tag(tag, "beta")
+    return tag
 
 
 def main() -> None:

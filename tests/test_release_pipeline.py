@@ -44,7 +44,7 @@ class PipelineTests(unittest.TestCase):
                 hacs.writestr(name.removeprefix(prefix), manual.read(name))
 
     def test_beta_and_promotion_match_source(self):
-        tag = "v2026.12.24-pr12-345"
+        tag = "v2026.12.24-beta.pr12.gaaaaaaaaaaaa.r345"
         with tempfile.TemporaryDirectory() as temp, patch.dict(
             os.environ, {"GITHUB_REPOSITORY": "example/project"}
         ):
