@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from release_checks import BINARY_NAME, COMPONENT, ZIP_NAME, check_beta, check_promotion
+from release_checks import BINARY_NAME, COMPONENT, ZIP_NAME, check_beta, check_promotion, release_files
 from release_notes import notes_for
 
 
@@ -75,6 +75,16 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(notes_for("2026.12.24", changelog), "- First release.\n")
         with self.assertRaisesRegex(ValueError, "no notes"):
             notes_for("2026.12.26", changelog)
+
+    def test_beta_rejects_archive_path_traversal(self):
+        tag = "v2026.12.24-pr12-345"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.make_beta(directory, tag)
+            with zipfile.ZipFile(directory / ZIP_NAME, "a") as archive:
+                archive.writestr("custom_components/wacli_notify/../escape", b"unsafe")
+            with self.assertRaisesRegex(ValueError, "Unexpected release ZIP path"):
+                release_files(directory, tag, "example/project", compare_source=False)
 
 
 if __name__ == "__main__":
