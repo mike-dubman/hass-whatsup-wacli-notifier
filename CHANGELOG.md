@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Multiple WhatsApp destinations, each with its own notify entity, using one paired sender.
+- Select joined groups or synced contacts in Home Assistant; existing group entries migrate in place.
+- `wacli_notify.send_media` sends images, video, audio, or documents from approved HA media sources, local files, or bounded URLs.
+- Per-destination exact-host allowlisting for private-LAN media URLs.
+
 ## 2026.12.24
 
 - Initial send-only Home Assistant notify entity for one WhatsApp group.

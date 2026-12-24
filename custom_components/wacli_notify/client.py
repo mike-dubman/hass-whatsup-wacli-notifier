@@ -8,6 +8,7 @@ from pathlib import Path
 from .const import MAX_MESSAGE_LENGTH
 
 GROUP_JID = re.compile(r"^[0-9]+(?:-[0-9]+)?@g\.us$")
+CONTACT_JID = re.compile(r"^[1-9][0-9]{7,14}@s\.whatsapp\.net$")
 
 
 class WacliError(Exception):
@@ -22,6 +23,13 @@ def validate_group_jid(value: str) -> str:
     """Require an unambiguous WhatsApp group destination."""
     if not GROUP_JID.fullmatch(value):
         raise ValueError("Enter a WhatsApp group JID ending in @g.us")
+    return value
+
+
+def validate_recipient_jid(value: str) -> str:
+    """Only configured WhatsApp groups and phone-number contacts may receive."""
+    if not isinstance(value, str) or not (GROUP_JID.fullmatch(value) or CONTACT_JID.fullmatch(value)):
+        raise ValueError("Recipient must be an approved WhatsApp group or contact JID")
     return value
 
 
@@ -105,9 +113,27 @@ class WacliClient:
             and GROUP_JID.fullmatch(item["JID"])
         ]
 
+    async def contacts(self) -> list[dict[str, str]]:
+        """Return synced phone contacts, identified by immutable JID."""
+        await self.run("contacts", "refresh", timeout=30)
+        data = await self.run("--read-only", "contacts", "search", "", "--limit", "200", timeout=15)
+        if not isinstance(data, list):
+            raise WacliError("wacli returned an unexpected contact list")
+        contacts: dict[str, str] = {}
+        for item in data:
+            if not isinstance(item, dict) or not isinstance(item.get("JID"), str):
+                continue
+            phone = str(item.get("Phone") or "")
+            jid = item["JID"]
+            if not CONTACT_JID.fullmatch(jid) and re.fullmatch(r"[1-9][0-9]{7,14}", phone):
+                jid = f"{phone}@s.whatsapp.net"
+            if CONTACT_JID.fullmatch(jid):
+                contacts[jid] = str(item.get("Alias") or item.get("Name") or item.get("Phone") or jid)
+        return [{"jid": jid, "name": name} for jid, name in contacts.items()]
+
     async def send(self, group_jid: str, message: str) -> str:
         """Return a server-accepted message ID, not a delivery receipt."""
-        validate_group_jid(group_jid)
+        validate_recipient_jid(group_jid)
         message = validate_message(message)
         async with self._send_lock:
             data = await self.run(
@@ -116,4 +142,26 @@ class WacliClient:
             )
         if not isinstance(data, dict) or data.get("sent") is not True or not data.get("id"):
             raise WacliError("wacli did not confirm server acceptance")
+        return str(data["id"])
+
+    async def send_file(
+        self, recipient_jid: str, path: Path, caption: str, mode: str, filename: str
+    ) -> str:
+        """Send one staged file; an ambiguous timeout must not be retried."""
+        validate_recipient_jid(recipient_jid)
+        if mode not in ("auto", "image", "video", "audio", "document"):
+            raise ValueError("Unsupported WhatsApp media mode")
+        if caption:
+            caption = validate_message(caption)
+        from .media import safe_filename
+
+        filename = safe_filename(filename)
+        async with self._send_lock:
+            data = await self.run(
+                "send", "file", "--to", recipient_jid, "--file", str(path),
+                "--filename", filename, "--caption", caption, "--as", mode,
+                "--max-size-mb", "20", timeout=120,
+            )
+        if not isinstance(data, dict) or data.get("sent") is not True or not data.get("id"):
+            raise WacliError("wacli did not confirm media acceptance")
         return str(data["id"])

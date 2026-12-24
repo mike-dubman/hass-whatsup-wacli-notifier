@@ -1,4 +1,4 @@
-"""Pair a WhatsApp sender and choose one joined group."""
+"""Pair one WhatsApp sender and configure one destination per entry."""
 
 import asyncio
 import hashlib
@@ -12,39 +12,61 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigFlowResult
 
 from .client import WacliClient, WacliError
-from .const import CONF_GROUP_JID, CONF_GROUP_NAME, CONF_SENDER_HASH, DOMAIN
+from .const import (
+    CONF_ALLOWED_MEDIA_HOSTS, CONF_SENDER_HASH, CONF_TARGET_JID,
+    CONF_TARGET_NAME, CONF_TARGET_TYPE, DOMAIN, TARGET_CONTACT, TARGET_GROUP,
+)
 from .installer import InstallError, ensure_binary, paths
+from .media import MediaError, validate_allowed_host
 
 PHONE = "phone"
 GROUP = "group"
+CONTACT = "contact"
 PHONE_PATTERN = re.compile(r"^[1-9][0-9]{7,14}$")
 
 
 class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Onboard one paired sender and one group."""
+    """Onboard one approved destination using the shared paired sender."""
 
-    VERSION = 1
+    VERSION = 2
+
+    def _finish_reauth(self) -> ConfigFlowResult:
+        """Reload every destination after their shared session is repaired."""
+        entry = self._get_reauth_entry()
+        for other in self.hass.config_entries.async_entries(DOMAIN):
+            if other.entry_id != entry.entry_id:
+                self.hass.config_entries.async_schedule_reload(other.entry_id)
+        return self.async_update_reload_and_abort(entry)
 
     def __init__(self) -> None:
         super().__init__()
         self._client: WacliClient | None = None
         self._pair: asyncio.subprocess.Process | None = None
         self._groups: dict[str, str] = {}
+        self._contacts: dict[str, str] = {}
         self._pair_code: str | None = None
         self._sender_hash: str | None = None
+        self._paired_phone: str | None = None
 
     async def async_step_user(self, user_input: dict | None = None) -> ConfigFlowResult:
         """Install the verified binary and request a phone pairing code."""
-        if self.source != config_entries.SOURCE_REAUTH:
-            await self.async_set_unique_id("paired_sender")
-            self._abort_if_unique_id_configured()
         errors: dict[str, str] = {}
         if user_input is not None:
             phone = re.sub(r"[ +()-]", "", user_input[PHONE])
             if not PHONE_PATTERN.fullmatch(phone):
                 errors[PHONE] = "invalid_phone"
             else:
+                self._paired_phone = phone
                 self._sender_hash = hashlib.sha256(phone.encode()).hexdigest()
+                if (self.source != config_entries.SOURCE_REAUTH and any(
+                    entry.data.get(CONF_SENDER_HASH) != self._sender_hash
+                    for entry in self._async_current_entries()
+                )):
+                    errors[PHONE] = "wrong_sender"
+                    return self.async_show_form(
+                        step_id="user", data_schema=vol.Schema({vol.Required(PHONE): str}),
+                        errors=errors,
+                    )
                 if (self.source == config_entries.SOURCE_REAUTH and
                     self._sender_hash != self._get_reauth_entry().data[CONF_SENDER_HASH]):
                     errors[PHONE] = "wrong_sender"
@@ -67,8 +89,8 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                                 errors=errors,
                             )
                         if self.source == config_entries.SOURCE_REAUTH:
-                            return self.async_update_reload_and_abort(self._get_reauth_entry())
-                        return await self.async_step_group()
+                            return self._finish_reauth()
+                        return await self.async_step_destination()
                     if self.source == config_entries.SOURCE_REAUTH:
                         try:
                             await self._client.run("auth", "logout", timeout=15)
@@ -141,9 +163,9 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         != self._sender_hash):
                         errors["base"] = "pairing_failed"
                     elif self.source == config_entries.SOURCE_REAUTH:
-                        return self.async_update_reload_and_abort(self._get_reauth_entry())
+                        return self._finish_reauth()
                     else:
-                        return await self.async_step_group()
+                        return await self.async_step_destination()
                 elif self._pair.returncode is not None:
                     errors["base"] = "pairing_failed"
                 else:
@@ -173,6 +195,19 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 pass
             await self._pair.wait()
 
+    async def async_step_destination(self, user_input: dict | None = None) -> ConfigFlowResult:
+        """Choose the type of fixed recipient."""
+        return self.async_show_menu(step_id="destination", menu_options=[GROUP, CONTACT])
+
+    async def _create_destination(self, kind: str, jid: str, name: str) -> ConfigFlowResult:
+        await self.async_set_unique_id(f"{kind}:{jid}")
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=f"WhatsApp: {name}",
+            data={CONF_TARGET_TYPE: kind, CONF_TARGET_JID: jid,
+                  CONF_TARGET_NAME: name, CONF_SENDER_HASH: self._sender_hash},
+        )
+
     async def async_step_group(self, user_input: dict | None = None) -> ConfigFlowResult:
         """Select a group by stable JID, not its mutable display name."""
         assert self._client is not None
@@ -186,11 +221,7 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "group_refresh_failed"
         if user_input is not None and user_input.get(GROUP) in self._groups:
             jid = user_input[GROUP]
-            return self.async_create_entry(
-                title=f"WhatsApp: {self._groups[jid]}",
-                data={CONF_GROUP_JID: jid, CONF_GROUP_NAME: self._groups[jid],
-                      CONF_SENDER_HASH: self._sender_hash},
-            )
+            return await self._create_destination(TARGET_GROUP, jid, self._groups[jid])
         if not self._groups:
             errors["base"] = errors.get("base", "no_groups")
             return self.async_show_form(
@@ -202,6 +233,61 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_contact(self, user_input: dict | None = None) -> ConfigFlowResult:
+        """Choose only a synced contact, never an arbitrary service target."""
+        assert self._client is not None
+        errors: dict[str, str] = {}
+        if not self._contacts:
+            try:
+                self._contacts = {
+                    item["jid"]: item["name"] for item in await self._client.contacts()
+                }
+            except WacliError:
+                errors["base"] = "contact_refresh_failed"
+        if user_input is not None and user_input.get(CONTACT) in self._contacts:
+            jid = user_input[CONTACT]
+            if jid == f"{self._paired_phone}@s.whatsapp.net":
+                errors[CONTACT] = "own_contact"
+            else:
+                return await self._create_destination(TARGET_CONTACT, jid, self._contacts[jid])
+        if not self._contacts:
+            errors["base"] = errors.get("base", "no_contacts")
+            return self.async_show_form(step_id="contact", data_schema=vol.Schema({}), errors=errors)
+        return self.async_show_form(
+            step_id="contact",
+            data_schema=vol.Schema({vol.Required(CONTACT): vol.In(self._contacts)}),
+            errors=errors,
+        )
+
     async def async_step_reauth(self, entry_data: dict) -> ConfigFlowResult:
         """Pair the existing sender without changing its destination."""
         return await self.async_step_user()
+
+    @staticmethod
+    def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:
+        return WacliNotifyOptionsFlow()
+
+
+class WacliNotifyOptionsFlow(config_entries.OptionsFlow):
+    """Allow explicit private-LAN media hosts for this destination."""
+
+    async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            raw = user_input[CONF_ALLOWED_MEDIA_HOSTS]
+            try:
+                hosts = [
+                    validate_allowed_host(host) for host in raw.split(",") if host.strip()
+                ]
+            except MediaError:
+                errors[CONF_ALLOWED_MEDIA_HOSTS] = "invalid_media_host"
+            if not errors:
+                return self.async_create_entry(
+                    title="", data={CONF_ALLOWED_MEDIA_HOSTS: sorted(set(hosts))}
+                )
+        current = ", ".join(self.config_entry.options.get(CONF_ALLOWED_MEDIA_HOSTS, []))
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema({vol.Optional(CONF_ALLOWED_MEDIA_HOSTS, default=current): str}),
+            errors=errors,
+        )
