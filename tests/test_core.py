@@ -118,6 +118,12 @@ class Response(io.BytesIO):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_paths_follow_home_assistant_config_directory(self):
+        with tempfile.TemporaryDirectory() as config:
+            binary, store = installer.paths(config)
+            self.assertEqual(binary, Path(config) / "wacli/bin/wacli")
+            self.assertEqual(store, Path(config) / "wacli/store")
+
     def test_verified_install_and_offline_restart(self):
         with tempfile.TemporaryDirectory() as config:
             payload = b"fake static binary"

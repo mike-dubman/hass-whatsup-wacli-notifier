@@ -14,7 +14,8 @@ non-production Home Assistant instance before deploying to a primary instance.
    individual recipients without a new spec review.
 2. Build the pinned upstream source as a static Linux amd64 artifact in CI,
    publish it with an integration release, then prove that it executes in a
-   supported Home Assistant container and persists in `/config` without broader permissions.
+   supported Home Assistant instance and persists in its configuration directory
+   without broader permissions.
 3. Implement a HA config flow for installation and pairing, plus native notify
   entities backed by bounded, serialized CLI calls. Keep the executable and
   session separate from integration source and from each other. Version 1 sends
@@ -88,7 +89,7 @@ non-production Home Assistant instance before deploying to a primary instance.
 
 ## Installation and storage
 
-- Storage decision: use HA's persistent `/config` bind mount; no additional
+- Storage decision: use HA's configuration directory; no additional
   container volume or external secret service is required. Do not place the
   session in HA's managed `.storage` directory or in a web-served directory.
 - The integration repository contains source, tests, and pinned binary metadata,
@@ -102,15 +103,16 @@ non-production Home Assistant instance before deploying to a primary instance.
   interpreter, and ships its checksum in the integration release ZIP. Do not
   silently fall back to an unverified dynamic binary. Other architectures need
   their own reviewed builds.
-- Install the executable under `/config/wacli/bin/` and keep the authenticated
-  store under `/config/wacli/store/`. Both survive HA container recreation. A
+- Install the executable under `wacli/bin/` and keep the authenticated
+  store under `wacli/store/`, relative to HA's configuration directory. Both
+  survive HA restarts and upgrades. A
   binary update must never replace or remove the store.
-- Require owner-only permissions on the store and test that `/config` permits
-  execution and SQLite locking. Create the store with mode `0700` and session
+- Require owner-only permissions on the store and test that HA's configuration
+  directory permits execution and SQLite locking. Create the store with mode `0700` and session
   files with mode `0600`; never relax those permissions to fix setup. If a check
   fails, stop setup with a clear error rather than changing broad filesystem
   permissions.
-- Treat HA configuration backups and any host-level copies of `/config` as
+- Treat HA configuration backups and any host-level copies of that directory as
   containing WhatsApp session keys. Protect them accordingly; after a restore,
   verify the session and re-pair if it is no longer valid. Keep the store out of
   Git, diagnostics exports, and ordinary log output.
