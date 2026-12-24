@@ -32,6 +32,15 @@ def main() -> None:
     if manifest["version"] != version:
         raise ValueError("Release tag must match the integration manifest version")
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    source_metadata = json.loads((component / "binary.json").read_text(encoding="utf-8"))
+    source_url = source_metadata.get("url", "")
+    if (
+        source_metadata.get("version") != version
+        or source_metadata.get("sha256") != digest
+        or not source_url.startswith(f"https://github.com/{repository}/releases/download/")
+        or not source_url.endswith("/wacli-linux-amd64")
+    ):
+        raise ValueError("Source binary metadata must pin the built binary in this repository")
     metadata = {
         "version": version,
         "url": f"https://github.com/{repository}/releases/download/{tag}/wacli-linux-amd64",
