@@ -27,6 +27,8 @@ planned for a future release. See the [spec](spec.md) for the design and the
 2. Open **hass-whatsup-wacli-notifier** in the Marketplace and select
    **Install**. Confirm the version and select **Install** again. To test a PR
    beta instead, use the repository menu's **Install another version** option.
+   Marketplace labels `main` by commit hash and PR betas by a tag containing
+   `beta` and the source commit hash.
 3. If setup does not open after installation, go to
    **Settings > Devices & services > Add integration** and select
    **hass-whatsup-wacli-notifier**. Restart Home Assistant first if prompted.
