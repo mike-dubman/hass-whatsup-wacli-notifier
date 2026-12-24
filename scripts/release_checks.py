@@ -11,6 +11,7 @@ from package_release import version_from_tag
 
 COMPONENT = Path("custom_components/wacli_notify")
 ZIP_NAME = "hass-whatsup-wacli-notifier.zip"
+HACS_ZIP_NAME = "wacli_notify-hacs.zip"
 BINARY_NAME = "wacli-linux-amd64"
 
 
@@ -68,6 +69,26 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
             for name, content in source_files.items():
                 if name != metadata_path and archive.read(name) != content:
                     raise ValueError(f"Beta file differs from merged source: {name}")
+    with ZipFile(directory / ZIP_NAME) as manual, ZipFile(directory / HACS_ZIP_NAME) as hacs:
+        prefix = f"{COMPONENT}/"
+        expected_names = {name.removeprefix(prefix) for name in manual.namelist()}
+        hacs_names = hacs.namelist()
+        if len(hacs_names) != len(set(hacs_names)) or set(hacs_names) != expected_names:
+            raise ValueError("HACS ZIP file list differs from manual release")
+        if any(
+            name.endswith("/")
+            or name.startswith("/")
+            or ".." in PurePosixPath(name).parts
+            or stat.S_IFMT(info.external_attr >> 16) == stat.S_IFLNK
+            for info in hacs.infolist()
+            for name in (info.filename,)
+        ):
+            raise ValueError("Unexpected HACS ZIP path")
+        if hacs.testzip() is not None:
+            raise ValueError("HACS ZIP has a corrupt entry")
+        for name in expected_names:
+            if hacs.read(name) != manual.read(prefix + name):
+                raise ValueError(f"HACS ZIP differs from manual release: {name}")
     return version
 
 

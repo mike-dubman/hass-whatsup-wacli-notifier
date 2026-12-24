@@ -40,7 +40,7 @@ non-production Home Assistant instance before deploying to a primary instance.
 - Preserve WhatsApp's lightweight formatting in text messages; version 1 does
   not render HTML or convert arbitrary Markdown into WhatsApp syntax.
 
-### Version 2: outbound media
+### Version 2: outbound media and inbound messages
 
 - Add inline image/video messages with captions and downloadable document
   attachments; decide whether audio is in scope during version 2 review.
@@ -54,12 +54,15 @@ non-production Home Assistant instance before deploying to a primary instance.
   exception. Do not expose credentials through URL strings or logs.
 - Keep the same approved destinations, pairing, and send-failure rules as
   version 1. Media upload failures must not be reported as successful sends.
+- Add a supervised inbound listener that normalizes received WhatsApp messages
+  into HA events. Version 2 must not execute commands or send automatic replies
+  without a separate security review. Specify reconnect, backlog, and message
+  retention behavior before implementing the listener.
 
-### Future version: two-way messages and commands
+### Future version: two-way commands and replies
 
-- Run a supervised `wacli sync --follow` process to receive messages. Verify
-  and normalize incoming payloads before publishing a dedicated WhatsApp event
-  entity or event-bus event in HA. Keep inbound events transport-specific.
+- Build on version 2's inbound events, preserving transport-specific event
+  data and sender identity for authorization.
 - Follow a transport-neutral command architecture: incoming transport event ->
   authorization and deduplication -> HA automation or shared command handler ->
   HA script/service -> reply to the originating WhatsApp chat through `wacli`.
@@ -71,9 +74,8 @@ non-production Home Assistant instance before deploying to a primary instance.
 - Separate read-only replies or status requests from commands that change home
   state. Gate-opening commands require their own explicit security review and
   approval before they can be enabled.
-- Define process supervision, reconnect and backlog handling, private webhook
-  authentication, message retention, and safe reply correlation in a later
-  spec review. None is required for the version 1 send-only MVP.
+- Define safe reply correlation and any private webhook authentication in a
+  later spec review. None is required for the version 1 send-only MVP.
 
 ## Recipient model
 

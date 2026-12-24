@@ -73,7 +73,7 @@ jobs:
         run: |
           gh release download "$BETA_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'wacli-linux-amd64' --pattern 'hass-whatsup-wacli-notifier.zip' \
-            --pattern 'LICENSE.wacli' --dir dist/beta
+            --pattern 'wacli_notify-hacs.zip' --pattern 'LICENSE.wacli' --dir dist/beta
       - name: Compare beta to merged source and verify static binary
         env:
           BETA_TAG: ${{ needs.validate.outputs.beta_tag }}
@@ -110,6 +110,6 @@ jobs:
             exit 1
           fi
           gh release create "$TAG" dist/wacli-linux-amd64 \
-            dist/hass-whatsup-wacli-notifier.zip dist/LICENSE.wacli \
+            dist/hass-whatsup-wacli-notifier.zip dist/wacli_notify-hacs.zip dist/LICENSE.wacli \
             --repo "$GITHUB_REPOSITORY" --target "$MERGE_SHA" \
             --title "$VERSION" --notes-file dist/release-notes.md

@@ -4,57 +4,34 @@
 
 ## About
 
-A send-only Home Assistant notify entity for one WhatsApp group, powered by
-[`wacli`](https://github.com/openclaw/wacli). It sends plain text; inbound
-messages, commands and media are not supported.
+Home Assistant automations and scripts use its
+[Notify API](https://www.home-assistant.io/integrations/notify/) to send alerts
+through configured notification channels. This integration adds a WhatsApp
+group as a destination, using [`wacli`](https://github.com/openclaw/wacli).
+It currently sends messages; receiving WhatsApp messages in Home Assistant is
+planned for a future release. See the [spec](spec.md) for the design and the
+[changelog](CHANGELOG.md) for available features.
 
 ## Why
 
-- No extra Python package, sidecar container or continuously running listener.
-- A Linux amd64 static binary built in public CI from a pinned upstream `wacli`
-  source commit, with a checked SHA-256 before installation.
-- Pairing and group selection in the Home Assistant UI; the session stays in
-  HA's configuration directory across restarts and upgrades.
-- Explicit failures for invalid input, missing pairing and uncertain sends.
-
-This is **not** an upstream-published `wacli` binary or an official WhatsApp
-integration. It needs WhatsApp connectivity and a one-time GitHub artifact
-download during setup. Server acceptance is not proof of phone delivery, so
-keep another channel for critical alerts.
-
-The integration source is MIT-licensed. Release assets include the separate
-upstream MIT license notice for `wacli`.
+- Use the same `notify.send_message` action as other Home Assistant notifiers.
+- Pair your sender and choose a group in the Home Assistant UI.
+- No separate service or container to manage; the paired session survives HA
+  restarts.
 
 ## Install
 
-Requires a Home Assistant instance running on Linux x86_64 with a writable
-configuration directory that permits executing the installed binary. This can
-be Home Assistant OS, Container, Supervised, or Core; the installation method
-does not determine the path. HACS installation is not supported yet.
-
-1. Find your HA configuration directory, the folder containing
-   `configuration.yaml`. It is often `/config` for HA OS or Container, but can
-   be elsewhere for a Core installation.
-2. Download `hass-whatsup-wacli-notifier.zip` from a reviewed
-   [release](https://github.com/mike-dubman/hass-whatsup-wacli-notifier/releases).
-   Extract the ZIP into that configuration directory, preserving its paths.
-   Check that `custom_components/wacli_notify/manifest.json` exists there.
-   Use a beta prerelease only for non-critical testing.
-3. Restart Home Assistant and add **hass-whatsup-wacli-notifier** under
-   **Settings > Devices & services**.
-4. Enter the sender number in international format, complete phone-code pairing,
-   and choose a WhatsApp group that account has joined.
-5. Use `notify.send_message` with the new notify entity for a non-critical test.
-   Confirm another group member receives it before using it in automations.
-
-The notify action accepts plain text and an optional title. It rejects media;
-the recipient cannot be changed per message. The integration adds no device
-triggers or conditions.
-
-The binary and session live under `wacli/bin/` and `wacli/store/` inside the
-configuration directory. Protect HA backups because the store contains session
-keys. To remove the integration, delete it in Devices & services and remove
-`custom_components/wacli_notify/` from that directory. If retiring the paired
-device too, unlink it in WhatsApp before deleting its `wacli/` directory.
-
-Maintainers: see [release.md](release.md) for beta and official release steps.
+1. In [HACS](https://www.hacs.xyz/), open the menu (three dots) and select
+   **Custom repositories**. Add
+   `https://github.com/mike-dubman/hass-whatsup-wacli-notifier` with type
+   **Integration**.
+2. Open **hass-whatsup-wacli-notifier** in HACS and select **Download**. Choose
+   a release, then restart Home Assistant.
+3. In Home Assistant, open **Settings > Devices & services > Add integration**
+   and select **hass-whatsup-wacli-notifier**.
+4. Enter the sender phone number in international format, complete pairing on
+   that phone, and select a WhatsApp group the sender has joined.
+5. Send a test message with
+   [`notify.send_message`](https://www.home-assistant.io/actions/notify.send_message/).
+   You can use the same action and notify entity in Home Assistant automations
+   and scripts to send WhatsApp messages.

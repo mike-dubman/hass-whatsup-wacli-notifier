@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from release_checks import BINARY_NAME, COMPONENT, ZIP_NAME, check_beta, check_promotion, release_files
+from release_checks import BINARY_NAME, COMPONENT, HACS_ZIP_NAME, ZIP_NAME, check_beta, check_promotion, release_files
 from release_notes import notes_for
 
 
@@ -38,6 +38,10 @@ class PipelineTests(unittest.TestCase):
                 content = json.dumps(metadata).encode() if path.name == "binary.json" else path.read_bytes()
                 archive.writestr(str(path), content)
             archive.writestr(str(COMPONENT / "LICENSE"), (ROOT / "LICENSE").read_bytes())
+        with zipfile.ZipFile(directory / ZIP_NAME) as manual, zipfile.ZipFile(directory / HACS_ZIP_NAME, "w") as hacs:
+            prefix = f"{COMPONENT}/"
+            for name in manual.namelist():
+                hacs.writestr(name.removeprefix(prefix), manual.read(name))
 
     def test_beta_and_promotion_match_source(self):
         tag = "v2026.12.24-pr12-345"
@@ -84,6 +88,16 @@ class PipelineTests(unittest.TestCase):
             with zipfile.ZipFile(directory / ZIP_NAME, "a") as archive:
                 archive.writestr("custom_components/wacli_notify/../escape", b"unsafe")
             with self.assertRaisesRegex(ValueError, "Unexpected release ZIP path"):
+                release_files(directory, tag, "example/project", compare_source=False)
+
+    def test_beta_rejects_mismatched_hacs_zip(self):
+        tag = "v2026.12.24-pr12-345"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.make_beta(directory, tag)
+            with zipfile.ZipFile(directory / HACS_ZIP_NAME, "a") as archive:
+                archive.writestr("extra.py", b"unreviewed")
+            with self.assertRaisesRegex(ValueError, "HACS ZIP file list differs"):
                 release_files(directory, tag, "example/project", compare_source=False)
 
 

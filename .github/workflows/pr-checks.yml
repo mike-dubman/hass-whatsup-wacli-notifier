@@ -53,4 +53,5 @@ jobs:
             dist/candidate.json
             dist/wacli-linux-amd64
             dist/hass-whatsup-wacli-notifier.zip
+            dist/wacli_notify-hacs.zip
             dist/LICENSE.wacli

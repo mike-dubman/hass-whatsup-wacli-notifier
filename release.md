@@ -3,6 +3,8 @@
 The manifest and binary metadata use `YYYY.MM.DD`. A stable release uses tag
 `vYYYY.MM.DD`; only one stable release can use a given date. Add a matching
 section to [CHANGELOG.md](CHANGELOG.md) before building a candidate.
+Each release includes `wacli_notify-hacs.zip` for HACS custom-repository
+installation and `hass-whatsup-wacli-notifier.zip` for manual installation.
 
 ## Beta
 
