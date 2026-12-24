@@ -1,0 +1,55 @@
+name: Publish PR beta
+
+on:
+  workflow_run:
+    workflows: [PR checks]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: read
+
+jobs:
+  publish:
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download untrusted PR artifacts as data only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name beta-bundle --dir dist/beta
+      - name: Validate candidate against run and current PR
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR_NUMBER="$(jq -er '.pr | numbers' dist/beta/candidate.json)"
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > dist/pr.json
+          python3 scripts/release_checks.py beta \
+            --directory dist/beta --candidate dist/beta/candidate.json \
+            --event "$GITHUB_EVENT_PATH" --pr dist/pr.json
+      - name: Publish immutable prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.candidate.outputs.tag }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          PR_NUMBER: ${{ steps.candidate.outputs.pr }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Beta release already exists: $TAG"
+            exit 0
+          fi
+          git fetch origin "refs/pull/$PR_NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$SHA"
+          git tag "$TAG" "$SHA"
+          git push origin "$TAG"
+          printf 'Unreviewed beta for PR #%s at %s. Do not use for critical alerts.\n\nChanges: https://github.com/%s/pull/%s/files\n' \
+            "$PR_NUMBER" "$SHA" "$GITHUB_REPOSITORY" "$PR_NUMBER" > dist/beta-notes.md
+          gh release create "$TAG" dist/beta/wacli-linux-amd64 \
+            dist/beta/hass-whatsup-wacli-notifier.zip dist/beta/LICENSE.wacli \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Beta PR #$PR_NUMBER" --notes-file dist/beta-notes.md

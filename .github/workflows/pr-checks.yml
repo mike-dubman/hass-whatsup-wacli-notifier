@@ -1,0 +1,56 @@
+name: PR checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Test integration logic
+        run: python3 -m unittest discover -s tests -v
+      - name: Build pinned static wacli for PR beta
+        if: github.event_name == 'pull_request'
+        run: sh scripts/build_static.sh
+      - name: Package PR beta
+        if: github.event_name == 'pull_request'
+        env:
+          REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          VERSION="$(python3 -c 'import json; print(json.load(open("custom_components/wacli_notify/manifest.json"))["version"])')"
+          export RELEASE_CHANNEL=beta TAG="v${VERSION}-pr${PR_NUMBER}-${GITHUB_RUN_ID}"
+          python3 scripts/package_release.py
+          jq -n --argjson pr "$PR_NUMBER" --argjson run_id "$GITHUB_RUN_ID" \
+            --arg sha "$HEAD_SHA" --arg head_repository "$HEAD_REPOSITORY" \
+            --arg head_ref "$HEAD_REF" --arg version "$VERSION" \
+            '{pr:$pr, run_id:$run_id, sha:$sha, head_repository:$head_repository, head_ref:$head_ref, version:$version}' \
+            > dist/candidate.json
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: beta-bundle
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/candidate.json
+            dist/wacli-linux-amd64
+            dist/hass-whatsup-wacli-notifier.zip
+            dist/LICENSE.wacli

@@ -1,0 +1,85 @@
+"""Tests for date-based integration releases."""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "package_release", ROOT / "scripts/package_release.py"
+)
+package_release = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(package_release)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_source_manifest_uses_calendar_version(self):
+        manifest = json.loads(
+            (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
+        )
+        version = manifest["version"]
+        self.assertEqual(package_release.version_from_tag(f"v{version}"), version)
+
+    def test_date_tag(self):
+        self.assertEqual(package_release.version_from_tag("v2026.12.24"), "2026.12.24")
+        for tag in ("0.1.0", "2026.12.24", "v2026.2.24", "v2026.02.30", "v2026.12.24-extra"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                package_release.version_from_tag(tag)
+
+    def test_beta_tag(self):
+        self.assertEqual(
+            package_release.version_from_tag("v2026.12.24-pr12-345", "beta"),
+            "2026.12.24",
+        )
+        for tag in ("v2026.12.24", "v2026.12.24-pr0-345", "v2026.12.24-pr12-0"):
+            with self.subTest(tag=tag), self.assertRaises(ValueError):
+                package_release.version_from_tag(tag, "beta")
+
+    def test_release_package_has_matching_version_and_binary_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            component = root / "custom_components/wacli_notify"
+            component.mkdir(parents=True)
+            (component / "manifest.json").write_text(json.dumps({"version": "2026.12.24"}))
+            (component / "binary.json").write_text("{}")
+            translations = component / "translations"
+            translations.mkdir()
+            (translations / "en.json").write_text("{}")
+            (root / "dist").mkdir()
+            (root / "dist/wacli-linux-amd64").write_bytes(b"binary")
+            (root / "LICENSE").write_text("sample MIT license", encoding="utf-8")
+            previous = Path.cwd()
+            try:
+                os.chdir(root)
+                with patch.dict(
+                    os.environ, {"TAG": "v2026.12.24", "REPOSITORY": "example/project"}
+                ):
+                    package_release.main()
+                with zipfile.ZipFile(root / "dist/hass-whatsup-wacli-notifier.zip") as archive:
+                    manifest = json.loads(
+                        archive.read("custom_components/wacli_notify/manifest.json")
+                    )
+                    metadata = json.loads(
+                        archive.read("custom_components/wacli_notify/binary.json")
+                    )
+                    license_text = archive.read("custom_components/wacli_notify/LICENSE")
+                self.assertEqual(manifest["version"], "2026.12.24")
+                self.assertEqual(metadata["version"], "2026.12.24")
+                self.assertEqual(license_text, b"sample MIT license")
+                self.assertIn("/v2026.12.24/", metadata["url"])
+                with patch.dict(
+                    os.environ, {"TAG": "v2026.12.25", "REPOSITORY": "example/project"}
+                ):
+                    with self.assertRaisesRegex(ValueError, "match"):
+                        package_release.main()
+            finally:
+                os.chdir(previous)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,33 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pair WhatsApp sender",
+        "description": "Enter the sender account's international phone number. The account must already belong to the destination group.",
+        "data": {"phone": "Sender phone number"}
+      },
+      "confirm": {
+        "title": "Confirm on your phone",
+        "description": "In WhatsApp, open Linked Devices > Link a Device > Link with phone number. Enter code {code}, then submit here. The code expires; restart setup if it does.",
+        "data": {}
+      },
+      "group": {
+        "title": "Choose WhatsApp group",
+        "description": "Select the group that should receive Home Assistant notifications.",
+        "data": {"group": "Group"}
+      }
+    },
+    "error": {
+      "invalid_phone": "Enter an international phone number.",
+      "wrong_sender": "This is not the sender account paired with this integration.",
+      "pairing_failed": "Pairing failed. Retry setup and check the phone.",
+      "pairing_pending": "Pairing has not finished. Confirm on the phone, then submit again.",
+      "group_refresh_failed": "Could not refresh joined groups. Check the connection and retry.",
+      "no_groups": "No joined groups were found for this sender."
+    },
+    "abort": {
+      "already_configured": "This WhatsApp sender is already configured.",
+      "reauth_successful": "WhatsApp sender re-paired."
+    }
+  }
+}

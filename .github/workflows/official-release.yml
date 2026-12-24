@@ -1,0 +1,115 @@
+name: Official release
+
+on:
+  workflow_dispatch:
+    inputs:
+      beta_tag:
+        description: Reviewed beta tag from a merged PR
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      beta_tag: ${{ steps.candidate.outputs.beta_tag }}
+      merge_sha: ${{ steps.candidate.outputs.merge_sha }}
+      version: ${{ steps.candidate.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require a merged PR and its exact beta commit
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_TAG: ${{ inputs.beta_tag }}
+        run: |
+          if [[ ! "$BETA_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-pr([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+            echo 'Expected a dated PR beta tag' >&2
+            exit 1
+          fi
+          PR_NUMBER="${BASH_REMATCH[1]}"
+          VERSION="$(PYTHONPATH=scripts python3 -c 'import os; from package_release import version_from_tag; print(version_from_tag(os.environ["BETA_TAG"], "beta"))')"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BETA_TAG" --jq '.prerelease' | grep -qx true
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > pr.json
+          jq -e '.merged_at != null and .base.ref == "main"' pr.json >/dev/null
+          HEAD_SHA="$(jq -r '.head.sha' pr.json)"
+          MERGE_SHA="$(jq -r '.merge_commit_sha' pr.json)"
+          TAG_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$BETA_TAG" --jq '.object.sha')"
+          test "$TAG_SHA" = "$HEAD_SHA"
+          echo "beta_tag=$BETA_TAG" >> "$GITHUB_OUTPUT"
+          echo "merge_sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: official-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.merge_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify merged commit remains on main
+        env:
+          MERGE_SHA: ${{ needs.validate.outputs.merge_sha }}
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$MERGE_SHA" origin/main
+      - name: Test merged integration
+        run: python3 -m unittest discover -s tests -v
+      - name: Download reviewed beta assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_TAG: ${{ needs.validate.outputs.beta_tag }}
+        run: |
+          gh release download "$BETA_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'wacli-linux-amd64' --pattern 'hass-whatsup-wacli-notifier.zip' \
+            --pattern 'LICENSE.wacli' --dir dist/beta
+      - name: Compare beta to merged source and verify static binary
+        env:
+          BETA_TAG: ${{ needs.validate.outputs.beta_tag }}
+        run: |
+          python3 scripts/release_checks.py promotion --directory dist/beta --tag "$BETA_TAG"
+          if readelf -l dist/beta/wacli-linux-amd64 | grep -q INTERP; then
+            echo 'Beta binary is dynamically linked' >&2
+            exit 1
+          fi
+          chmod +x dist/beta/wacli-linux-amd64
+          dist/beta/wacli-linux-amd64 --version
+      - name: Rebuild pinned binary from merged source
+        run: |
+          sh scripts/build_static.sh
+          cmp dist/wacli-linux-amd64 dist/beta/wacli-linux-amd64
+          cmp dist/LICENSE.wacli dist/beta/LICENSE.wacli
+      - name: Package official release with dated changelog notes
+        env:
+          REPOSITORY: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          export TAG="v${VERSION}" RELEASE_CHANNEL=stable
+          python3 scripts/package_release.py
+          python3 scripts/release_notes.py "$VERSION" > dist/release-notes.md
+      - name: Publish stable release after environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          MERGE_SHA: ${{ needs.validate.outputs.merge_sha }}
+        run: |
+          TAG="v${VERSION}"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Stable tag already exists: $TAG" >&2
+            exit 1
+          fi
+          gh release create "$TAG" dist/wacli-linux-amd64 \
+            dist/hass-whatsup-wacli-notifier.zip dist/LICENSE.wacli \
+            --repo "$GITHUB_REPOSITORY" --target "$MERGE_SHA" \
+            --title "$VERSION" --notes-file dist/release-notes.md

@@ -1,0 +1,14 @@
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+.venv/
+coverage.xml
+.coverage
+dist/
+*.tar.gz
+*.db
+*.db-*
+*.sqlite*
+.env
+secrets/

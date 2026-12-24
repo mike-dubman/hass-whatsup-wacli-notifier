@@ -1,0 +1,10 @@
+{
+  "domain": "wacli_notify",
+  "name": "hass-whatsup-wacli-notifier",
+  "version": "2026.12.24",
+  "documentation": "https://github.com/mike-dubman/hass-whatsup-wacli-notifier",
+  "issue_tracker": "https://github.com/mike-dubman/hass-whatsup-wacli-notifier/issues",
+  "config_flow": true,
+  "integration_type": "service",
+  "requirements": []
+}
