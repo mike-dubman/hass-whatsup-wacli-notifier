@@ -37,21 +37,27 @@ def main() -> None:
         "url": f"https://github.com/{repository}/releases/download/{tag}/wacli-linux-amd64",
         "sha256": digest,
     }
-    output = pathlib.Path("dist/hass-whatsup-wacli-notifier.zip")
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in component.rglob("*"):
-            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
-                continue
-            content = path.read_bytes()
-            if path.name == "binary.json":
-                content = json.dumps(metadata).encode()
-            archive.writestr(str(path), content)
-        archive.writestr(str(component / "LICENSE"), pathlib.Path("LICENSE").read_bytes())
-    with zipfile.ZipFile(output) as archive:
-        if archive.testzip() is not None:
-            raise RuntimeError("Release ZIP failed integrity check")
-        if "custom_components/wacli_notify/translations/en.json" not in archive.namelist():
-            raise RuntimeError("Release ZIP is missing the English HA translation")
+    files = {
+        str(path.relative_to(component)): (
+            json.dumps(metadata).encode() if path.name == "binary.json" else path.read_bytes()
+        )
+        for path in component.rglob("*")
+        if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
+    }
+    files["LICENSE"] = pathlib.Path("LICENSE").read_bytes()
+    for name, prefix in (
+        ("hass-whatsup-wacli-notifier.zip", f"{component}/"),
+        ("wacli_notify-hacs.zip", ""),
+    ):
+        output = pathlib.Path("dist") / name
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path, content in files.items():
+                archive.writestr(prefix + path, content)
+        with zipfile.ZipFile(output) as archive:
+            if archive.testzip() is not None:
+                raise RuntimeError(f"{name} failed integrity check")
+            if prefix + "translations/en.json" not in archive.namelist():
+                raise RuntimeError(f"{name} is missing the English HA translation")
     print(f"Pinned binary SHA-256: {digest}")
 
 

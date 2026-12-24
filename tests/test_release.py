@@ -25,6 +25,16 @@ class ReleaseTests(unittest.TestCase):
         version = manifest["version"]
         self.assertEqual(package_release.version_from_tag(f"v{version}"), version)
 
+    def test_hacs_release_metadata(self):
+        hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
+        manifest = json.loads(
+            (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(hacs["filename"], "wacli_notify-hacs.zip")
+        self.assertTrue(hacs["zip_release"])
+        self.assertTrue(hacs["hide_default_branch"])
+        self.assertEqual(manifest["codeowners"], ["@mike-dubman"])
+
     def test_date_tag(self):
         self.assertEqual(package_release.version_from_tag("v2026.12.24"), "2026.12.24")
         for tag in ("0.1.0", "2026.12.24", "v2026.2.24", "v2026.02.30", "v2026.12.24-extra"):
@@ -72,6 +82,12 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(metadata["version"], "2026.12.24")
                 self.assertEqual(license_text, b"sample MIT license")
                 self.assertIn("/v2026.12.24/", metadata["url"])
+                with zipfile.ZipFile(root / "dist/wacli_notify-hacs.zip") as archive:
+                    self.assertIn("manifest.json", archive.namelist())
+                    self.assertIn("binary.json", archive.namelist())
+                    self.assertIn("translations/en.json", archive.namelist())
+                    self.assertEqual(archive.read("LICENSE"), b"sample MIT license")
+                    self.assertEqual(json.loads(archive.read("binary.json")), metadata)
                 with patch.dict(
                     os.environ, {"TAG": "v2026.12.25", "REPOSITORY": "example/project"}
                 ):

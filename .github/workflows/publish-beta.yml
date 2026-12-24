@@ -50,6 +50,6 @@ jobs:
           printf 'Unreviewed beta for PR #%s at %s. Do not use for critical alerts.\n\nChanges: https://github.com/%s/pull/%s/files\n' \
             "$PR_NUMBER" "$SHA" "$GITHUB_REPOSITORY" "$PR_NUMBER" > dist/beta-notes.md
           gh release create "$TAG" dist/beta/wacli-linux-amd64 \
-            dist/beta/hass-whatsup-wacli-notifier.zip dist/beta/LICENSE.wacli \
+            dist/beta/hass-whatsup-wacli-notifier.zip dist/beta/wacli_notify-hacs.zip dist/beta/LICENSE.wacli \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
             --title "Beta PR #$PR_NUMBER" --notes-file dist/beta-notes.md

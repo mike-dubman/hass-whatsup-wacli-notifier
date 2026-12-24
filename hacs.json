@@ -1,0 +1,6 @@
+{
+  "name": "hass-whatsup-wacli-notifier",
+  "zip_release": true,
+  "filename": "wacli_notify-hacs.zip",
+  "hide_default_branch": true
+}

@@ -89,7 +89,7 @@ def ensure_binary(config_dir: str) -> Path:
         os.chmod(temporary_path, 0o700)
         os.replace(temporary_path, binary)
     except OSError as exc:
-        raise InstallError("Could not install wacli under /config") from exc
+        raise InstallError("Could not download or install wacli in the Home Assistant configuration directory") from exc
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

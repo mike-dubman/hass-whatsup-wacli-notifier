@@ -14,7 +14,8 @@ non-production Home Assistant instance before deploying to a primary instance.
    individual recipients without a new spec review.
 2. Build the pinned upstream source as a static Linux amd64 artifact in CI,
    publish it with an integration release, then prove that it executes in a
-   supported Home Assistant container and persists in `/config` without broader permissions.
+   supported Home Assistant instance and persists in its configuration directory
+   without broader permissions.
 3. Implement a HA config flow for installation and pairing, plus native notify
   entities backed by bounded, serialized CLI calls. Keep the executable and
   session separate from integration source and from each other. Version 1 sends
@@ -39,7 +40,7 @@ non-production Home Assistant instance before deploying to a primary instance.
 - Preserve WhatsApp's lightweight formatting in text messages; version 1 does
   not render HTML or convert arbitrary Markdown into WhatsApp syntax.
 
-### Version 2: outbound media
+### Version 2: outbound media and inbound messages
 
 - Add inline image/video messages with captions and downloadable document
   attachments; decide whether audio is in scope during version 2 review.
@@ -53,12 +54,15 @@ non-production Home Assistant instance before deploying to a primary instance.
   exception. Do not expose credentials through URL strings or logs.
 - Keep the same approved destinations, pairing, and send-failure rules as
   version 1. Media upload failures must not be reported as successful sends.
+- Add a supervised inbound listener that normalizes received WhatsApp messages
+  into HA events. Version 2 must not execute commands or send automatic replies
+  without a separate security review. Specify reconnect, backlog, and message
+  retention behavior before implementing the listener.
 
-### Future version: two-way messages and commands
+### Future version: two-way commands and replies
 
-- Run a supervised `wacli sync --follow` process to receive messages. Verify
-  and normalize incoming payloads before publishing a dedicated WhatsApp event
-  entity or event-bus event in HA. Keep inbound events transport-specific.
+- Build on version 2's inbound events, preserving transport-specific event
+  data and sender identity for authorization.
 - Follow a transport-neutral command architecture: incoming transport event ->
   authorization and deduplication -> HA automation or shared command handler ->
   HA script/service -> reply to the originating WhatsApp chat through `wacli`.
@@ -70,9 +74,8 @@ non-production Home Assistant instance before deploying to a primary instance.
 - Separate read-only replies or status requests from commands that change home
   state. Gate-opening commands require their own explicit security review and
   approval before they can be enabled.
-- Define process supervision, reconnect and backlog handling, private webhook
-  authentication, message retention, and safe reply correlation in a later
-  spec review. None is required for the version 1 send-only MVP.
+- Define safe reply correlation and any private webhook authentication in a
+  later spec review. None is required for the version 1 send-only MVP.
 
 ## Recipient model
 
@@ -88,7 +91,7 @@ non-production Home Assistant instance before deploying to a primary instance.
 
 ## Installation and storage
 
-- Storage decision: use HA's persistent `/config` bind mount; no additional
+- Storage decision: use HA's configuration directory; no additional
   container volume or external secret service is required. Do not place the
   session in HA's managed `.storage` directory or in a web-served directory.
 - The integration repository contains source, tests, and pinned binary metadata,
@@ -102,15 +105,16 @@ non-production Home Assistant instance before deploying to a primary instance.
   interpreter, and ships its checksum in the integration release ZIP. Do not
   silently fall back to an unverified dynamic binary. Other architectures need
   their own reviewed builds.
-- Install the executable under `/config/wacli/bin/` and keep the authenticated
-  store under `/config/wacli/store/`. Both survive HA container recreation. A
+- Install the executable under `wacli/bin/` and keep the authenticated
+  store under `wacli/store/`, relative to HA's configuration directory. Both
+  survive HA restarts and upgrades. A
   binary update must never replace or remove the store.
-- Require owner-only permissions on the store and test that `/config` permits
-  execution and SQLite locking. Create the store with mode `0700` and session
+- Require owner-only permissions on the store and test that HA's configuration
+  directory permits execution and SQLite locking. Create the store with mode `0700` and session
   files with mode `0600`; never relax those permissions to fix setup. If a check
   fails, stop setup with a clear error rather than changing broad filesystem
   permissions.
-- Treat HA configuration backups and any host-level copies of `/config` as
+- Treat HA configuration backups and any host-level copies of that directory as
   containing WhatsApp session keys. Protect them accordingly; after a restore,
   verify the session and re-pair if it is no longer valid. Keep the store out of
   Git, diagnostics exports, and ordinary log output.

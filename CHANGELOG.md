@@ -8,3 +8,4 @@
 - Pinned static Linux amd64 `wacli` build with SHA-256 verification and persistent session storage.
 - Local integration icon for Home Assistant's Devices & services UI.
 - Automated PR beta builds and reviewer-gated official release promotion.
+- HACS custom-repository installation from a release ZIP.
