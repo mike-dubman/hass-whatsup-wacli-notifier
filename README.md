@@ -42,24 +42,68 @@ planned for a future release. See the [spec](spec.md) for the design and the
    You can use the same action and notify entity in Home Assistant automations
    and scripts to send WhatsApp messages.
 
-## Send media
+## Examples
 
-Use **Developer tools > Actions > `wacli_notify.send_media`** with the notify
-entity for the destination. For example:
+Replace `notify.whatsapp_home` with the notify entity for your selected group
+or contact. These actions work in Developer tools, automations, and scripts.
+
+### Text message
+
+Use Home Assistant's native notify action:
+
+```yaml
+action: notify.send_message
+target:
+  entity_id: notify.whatsapp_home
+data:
+  message: "The garage door is open."
+```
+
+### Inline image
+
+Use a Home Assistant media-source ID and `mode: image`:
 
 ```yaml
 action: wacli_notify.send_media
 data:
   entity_id: notify.whatsapp_home
-  source: /media/camera.jpg
+  source: media-source://media_source/local/camera.jpg
   caption: Camera snapshot
   mode: image
 ```
 
-`source` can be an HA media-source ID, an HA-allowed local file, or a direct
-HTTP(S) URL. The maximum file size is 20 MiB. Public URLs require HTTPS. To
-use a private-LAN camera URL, open **Configure** on that destination's
-integration entry and add its exact hostname or IP to **Allowed private media
-hosts**. Redirects and URLs with credentials are rejected. `mode: image` or
-`video` displays inline; `document` sends an attachment. The same action works
-in automations and scripts.
+For inline video, use a video file and `mode: video`. For audio, use
+`mode: audio` with an audio file. If `mode` is omitted, it defaults to `auto`.
+
+### File attachment
+
+Use an HA-allowed local path and `mode: document`:
+
+```yaml
+action: wacli_notify.send_media
+data:
+  entity_id: notify.whatsapp_home
+  source: /media/report.pdf
+  caption: Daily report
+  mode: document
+  filename: report.pdf
+```
+
+### Media from a URL
+
+For a private-LAN camera URL, first open **Configure** on that destination's
+integration entry and add `camera.lan` to **Allowed private media hosts**:
+
+```yaml
+action: wacli_notify.send_media
+data:
+  entity_id: notify.whatsapp_home
+  source: http://camera.lan/snapshot.jpg
+  caption: Camera snapshot
+  mode: image
+```
+
+Public media URLs must use HTTPS and do not need an allowlist entry. Media is
+limited to 20 MiB; redirects and URLs with credentials are rejected. The media
+action sends to exactly one configured notify entity and does not accept a
+recipient override.
