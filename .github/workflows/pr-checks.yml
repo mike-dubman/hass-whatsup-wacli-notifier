@@ -16,7 +16,7 @@ jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -43,7 +43,7 @@ jobs:
             --arg head_ref "$HEAD_REF" --arg version "$VERSION" \
             '{pr:$pr, run_id:$run_id, sha:$sha, head_repository:$head_repository, head_ref:$head_ref, version:$version}' \
             > dist/candidate.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: github.event_name == 'pull_request'
         with:
           name: beta-bundle

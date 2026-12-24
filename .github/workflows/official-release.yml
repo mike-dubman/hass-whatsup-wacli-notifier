@@ -20,7 +20,7 @@ jobs:
       merge_sha: ${{ steps.candidate.outputs.merge_sha }}
       version: ${{ steps.candidate.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Require a merged PR and its exact beta commit
@@ -53,7 +53,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ needs.validate.outputs.merge_sha }}
           fetch-depth: 0
