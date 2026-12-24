@@ -1,48 +1,82 @@
 # Release Process
 
-The manifest and binary metadata use `YYYY.MM.DD`. A stable release uses tag
-`vYYYY.MM.DD`; only one stable release can use a given date. Add a matching
-section to [CHANGELOG.md](CHANGELOG.md) before building a candidate.
-Marketplace and HACS install source files from `main` or a selected PR beta
-tag. `binary.json` in source pins a previously verified static binary artifact;
-CI requires its checksum to match the newly built binary. If the upstream
-binary changes, publish and verify its new artifact before updating the source
-pin. Releases also include `wacli_notify-hacs.zip` and
-`hass-whatsup-wacli-notifier.zip` as downloadable archives.
+Releases are built from pull requests. A passing PR gets an immutable beta;
+after that exact PR head is merged, the protected `Official release` workflow
+promotes its beta to a stable release. Do not manually retag a beta or run
+`gh release create` for a stable version.
 
-## Beta
+## Prepare a release
 
-Every passing PR build publishes an unreviewed beta prerelease tagged
-`vYYYY.MM.DD-beta.pr<PR>.g<commit12>.r<run>`. Marketplace shows `main` by
-commit hash; the beta tag adds an explicit beta marker and source commit.
-PR code runs with a read-only token. A separate
-trusted workflow validates the artifact and publishes it without executing PR
-code with write access. Betas are for non-critical testing only.
+1. Choose a new `YYYY.MM.DD` version. Stable tag `vYYYY.MM.DD` must not already
+   exist; the repository permits only one stable release per date.
+2. Update `version` in
+   [manifest.json](custom_components/wacli_notify/manifest.json) and
+   [binary.json](custom_components/wacli_notify/binary.json). If the pinned
+   `wacli` binary is unchanged, keep its existing verified URL and SHA-256 in
+   `binary.json`. If it changes, publish and verify a new static artifact before
+   updating that pin. Packaging replaces the URL with the candidate's tag.
+3. Add a `## YYYY.MM.DD` section to [CHANGELOG.md](CHANGELOG.md) with the
+   features that will ship. The stable workflow uses this section verbatim as
+   release notes; an `Unreleased` section is not included.
+4. Run the local checks, commit the changes on a branch, and open a PR against
+   `main`:
 
-## Official
+   ```sh
+   python3 -m unittest discover -s tests -v
+   python3 scripts/release_notes.py YYYY.MM.DD
+   git diff --check
+   ```
 
-After the PR is merged, request promotion of its latest beta:
+## Create and test the beta
+
+Every passing PR automatically runs `PR checks` and then `Publish PR beta`.
+The result is a prerelease tagged
+`vYYYY.MM.DD-beta.pr<PR>.g<commit12>.r<run>`. The PR workflow has read-only
+permissions; a separate trusted workflow validates its artifacts before
+publication. Do not create or edit the beta tag manually.
+
+Wait for both workflows to pass, then find the exact tag with
+`gh release list --limit 10`. Test that beta on a non-production Home Assistant
+instance. If the PR changes afterward, wait for the new beta: promotion requires
+the tag's commit to equal the PR's final head commit. Betas are not for
+critical alerts.
+
+## Promote to official
+
+1. Merge the PR into `main`. This repository allows squash or rebase merges,
+   not merge commits. Keep the exact beta tag from the final PR head.
+2. Run the protected workflow on `main`, replacing the example tag:
+
+   ```sh
+   BETA_TAG='vYYYY.MM.DD-beta.pr7.g0123456789ab.r123456789'
+   gh workflow run official-release.yml --ref main -f beta_tag="$BETA_TAG"
+   ```
+
+3. Open the run URL printed by `gh workflow run`. Once `validate` passes,
+   approve the `official-release` environment with **Review deployments** in
+   GitHub Actions. The publish job then tests the merged source, compares its
+   integration package with the beta, rebuilds the static binary and compares
+   it byte-for-byte with the beta binary, and publishes `vYYYY.MM.DD` with the
+   dated changelog notes. The environment allows deployments only from `main`.
+
+If approving from the CLI, use the run ID from the workflow URL. There is no
+`gh approve` command for this environment:
 
 ```sh
-BETA_TAG='v2026.12.24-beta.pr1.g0123456789ab.r123456789' # replace with the reviewed beta tag
-gh workflow run official-release.yml -f beta_tag="$BETA_TAG"
-```
-
-The workflow first validates that the beta comes from a merged PR, then waits
-for approval of the `official-release` environment. After approval, it checks
-that beta integration files match the merged source, rebuilds the pinned static
-binary and compares it with the beta binary, runs tests, and publishes the
-dated changelog section as GitHub release notes. The environment allows
-deployments only from `main`.
-
-Approve the pending run with **Review deployments** in GitHub, or use the
-pending-deployments API (there is no `gh approve` command):
-
-```sh
-RUN_ID=$(gh run list --workflow official-release.yml --limit 1 --json databaseId --jq '.[0].databaseId')
+RUN_ID='123456789' # replace with the ID from the workflow URL
 ENV_ID=$(gh api repos/mike-dubman/hass-whatsup-wacli-notifier/environments/official-release --jq .id)
 gh api --method POST "repos/mike-dubman/hass-whatsup-wacli-notifier/actions/runs/$RUN_ID/pending_deployments" \
   -F "environment_ids[]=$ENV_ID" -f state=approved -f comment='Reviewed release candidate'
 ```
 
-Run `python3 -m unittest discover -s tests -v` locally before submitting a PR.
+Verify the run succeeded and the stable release is not marked as a prerelease:
+
+```sh
+gh run view "$RUN_ID"
+gh release view "vYYYY.MM.DD" --json isPrerelease,assets,url
+```
+
+The stable release should contain `wacli-linux-amd64`,
+`hass-whatsup-wacli-notifier.zip`, `wacli_notify-hacs.zip`, and
+`LICENSE.wacli`. A failed or rejected promotion leaves the beta intact; fix
+the cause and rerun the workflow rather than bypassing its checks.
