@@ -53,13 +53,23 @@ class ReleaseTests(unittest.TestCase):
                 package_release.version_from_tag(tag)
 
     def test_beta_tag(self):
+        sha = "a" * 40
+        tag = "v2026.12.24-beta.pr12.gaaaaaaaaaaaa.r345"
+        self.assertEqual(package_release.beta_tag("2026.12.24", 12, sha, 345), tag)
+        self.assertEqual(package_release.version_from_tag(tag, "beta"), "2026.12.24")
         self.assertEqual(
             package_release.version_from_tag("v2026.12.24-pr12-345", "beta"),
             "2026.12.24",
         )
-        for tag in ("v2026.12.24", "v2026.12.24-pr0-345", "v2026.12.24-pr12-0"):
+        for tag in (
+            "v2026.12.24", "v2026.12.24-pr0-345", "v2026.12.24-pr12-0",
+            "v2026.12.24-beta.pr12.gzzzzzzzzzzzz.r345",
+            "v2026.12.24-beta.pr12.gaaaaaaaaaaaa.r0",
+        ):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 package_release.version_from_tag(tag, "beta")
+        with self.assertRaises(ValueError):
+            package_release.beta_tag("2026.12.24", 12, "not-a-sha", 345)
 
     def test_release_package_has_matching_version_and_binary_metadata(self):
         with tempfile.TemporaryDirectory() as temp:

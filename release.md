@@ -13,7 +13,9 @@ pin. Releases also include `wacli_notify-hacs.zip` and
 ## Beta
 
 Every passing PR build publishes an unreviewed beta prerelease tagged
-`vYYYY.MM.DD-pr<PR>-<run>`. PR code runs with a read-only token. A separate
+`vYYYY.MM.DD-beta.pr<PR>.g<commit12>.r<run>`. Marketplace shows `main` by
+commit hash; the beta tag adds an explicit beta marker and source commit.
+PR code runs with a read-only token. A separate
 trusted workflow validates the artifact and publishes it without executing PR
 code with write access. Betas are for non-critical testing only.
 
@@ -22,7 +24,7 @@ code with write access. Betas are for non-critical testing only.
 After the PR is merged, request promotion of its latest beta:
 
 ```sh
-BETA_TAG='v2026.12.24-pr1-123456789' # replace with the reviewed beta tag
+BETA_TAG='v2026.12.24-beta.pr1.g0123456789ab.r123456789' # replace with the reviewed beta tag
 gh workflow run official-release.yml -f beta_tag="$BETA_TAG"
 ```
 

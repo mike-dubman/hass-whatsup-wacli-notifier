@@ -7,7 +7,7 @@ import stat
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
-from package_release import version_from_tag
+from package_release import beta_tag, version_from_tag
 
 COMPONENT = Path("custom_components/wacli_notify")
 ZIP_NAME = "hass-whatsup-wacli-notifier.zip"
@@ -122,7 +122,7 @@ def check_beta(candidate_path: Path, event_path: Path, pr_path: Path, directory:
     ):
         raise ValueError("Artifact does not match the current open PR head")
     version = candidate["version"]
-    tag = f"v{version}-pr{number}-{run_id}"
+    tag = beta_tag(version, number, sha, run_id)
     if release_files(directory, tag, repository, compare_source=False) != version:
         raise ValueError("Candidate version differs from release ZIP")
     return {"tag": tag, "sha": sha, "pr": number, "version": version}

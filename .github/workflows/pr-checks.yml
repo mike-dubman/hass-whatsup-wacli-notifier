@@ -36,7 +36,9 @@ jobs:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           VERSION="$(python3 -c 'import json; print(json.load(open("custom_components/wacli_notify/manifest.json"))["version"])')"
-          export RELEASE_CHANNEL=beta TAG="v${VERSION}-pr${PR_NUMBER}-${GITHUB_RUN_ID}"
+          export RELEASE_CHANNEL=beta VERSION
+          TAG="$(PYTHONPATH=scripts python3 -c 'import os; from package_release import beta_tag; print(beta_tag(os.environ["VERSION"], int(os.environ["PR_NUMBER"]), os.environ["HEAD_SHA"], int(os.environ["GITHUB_RUN_ID"])))')"
+          export TAG
           python3 scripts/package_release.py
           jq -n --argjson pr "$PR_NUMBER" --argjson run_id "$GITHUB_RUN_ID" \
             --arg sha "$HEAD_SHA" --arg head_repository "$HEAD_REPOSITORY" \

@@ -29,16 +29,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BETA_TAG: ${{ inputs.beta_tag }}
         run: |
-          if [[ ! "$BETA_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-pr([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+          if [[ "$BETA_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-beta\.pr([1-9][0-9]*)\.g([0-9a-f]{12})\.r([1-9][0-9]*)$ ]]; then
+            PR_NUMBER="${BASH_REMATCH[1]}"
+            EXPECTED_SHA_PREFIX="${BASH_REMATCH[2]}"
+          elif [[ "$BETA_TAG" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-pr([1-9][0-9]*)-([1-9][0-9]*)$ ]]; then
+            PR_NUMBER="${BASH_REMATCH[1]}"
+            EXPECTED_SHA_PREFIX=""
+          else
             echo 'Expected a dated PR beta tag' >&2
             exit 1
           fi
-          PR_NUMBER="${BASH_REMATCH[1]}"
           VERSION="$(PYTHONPATH=scripts python3 -c 'import os; from package_release import version_from_tag; print(version_from_tag(os.environ["BETA_TAG"], "beta"))')"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$BETA_TAG" --jq '.prerelease' | grep -qx true
           gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" > pr.json
           jq -e '.merged_at != null and .base.ref == "main"' pr.json >/dev/null
           HEAD_SHA="$(jq -r '.head.sha' pr.json)"
+          if [[ -n "$EXPECTED_SHA_PREFIX" && "${HEAD_SHA:0:12}" != "$EXPECTED_SHA_PREFIX" ]]; then
+            echo 'Beta tag commit hash does not match the PR head' >&2
+            exit 1
+          fi
           MERGE_SHA="$(jq -r '.merge_commit_sha' pr.json)"
           TAG_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$BETA_TAG" --jq '.object.sha')"
           test "$TAG_SHA" = "$HEAD_SHA"
