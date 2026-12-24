@@ -3,8 +3,12 @@
 The manifest and binary metadata use `YYYY.MM.DD`. A stable release uses tag
 `vYYYY.MM.DD`; only one stable release can use a given date. Add a matching
 section to [CHANGELOG.md](CHANGELOG.md) before building a candidate.
-Each release includes `wacli_notify-hacs.zip` for HACS custom-repository
-installation and `hass-whatsup-wacli-notifier.zip` for manual installation.
+Marketplace and HACS install source files from `main` or a selected PR beta
+tag. `binary.json` in source pins a previously verified static binary artifact;
+CI requires its checksum to match the newly built binary. If the upstream
+binary changes, publish and verify its new artifact before updating the source
+pin. Releases also include `wacli_notify-hacs.zip` and
+`hass-whatsup-wacli-notifier.zip` as downloadable archives.
 
 ## Beta
 

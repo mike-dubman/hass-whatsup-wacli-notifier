@@ -1,5 +1,6 @@
 """Tests for date-based integration releases."""
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -25,15 +26,25 @@ class ReleaseTests(unittest.TestCase):
         version = manifest["version"]
         self.assertEqual(package_release.version_from_tag(f"v{version}"), version)
 
-    def test_hacs_release_metadata(self):
+    def test_marketplace_source_install_metadata(self):
         hacs = json.loads((ROOT / "hacs.json").read_text(encoding="utf-8"))
         manifest = json.loads(
             (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(hacs["filename"], "wacli_notify-hacs.zip")
-        self.assertTrue(hacs["zip_release"])
-        self.assertTrue(hacs["hide_default_branch"])
+        metadata = json.loads(
+            (ROOT / "custom_components/wacli_notify/binary.json").read_text(encoding="utf-8")
+        )
+        self.assertFalse(hacs.get("zip_release", False))
+        self.assertNotIn("filename", hacs)
+        self.assertFalse(hacs.get("hide_default_branch", False))
         self.assertEqual(manifest["codeowners"], ["@mike-dubman"])
+        self.assertEqual(metadata["version"], manifest["version"])
+        self.assertTrue(
+            metadata["url"].startswith(
+                "https://github.com/mike-dubman/hass-whatsup-wacli-notifier/releases/download/"
+            )
+        )
+        self.assertRegex(metadata["sha256"], r"^[0-9a-f]{64}$")
 
     def test_date_tag(self):
         self.assertEqual(package_release.version_from_tag("v2026.12.24"), "2026.12.24")
@@ -56,7 +67,13 @@ class ReleaseTests(unittest.TestCase):
             component = root / "custom_components/wacli_notify"
             component.mkdir(parents=True)
             (component / "manifest.json").write_text(json.dumps({"version": "2026.12.24"}))
-            (component / "binary.json").write_text("{}")
+            digest = hashlib.sha256(b"binary").hexdigest()
+            source_metadata = {
+                "version": "2026.12.24",
+                "url": "https://github.com/example/project/releases/download/v2026.12.24-pr1-1/wacli-linux-amd64",
+                "sha256": digest,
+            }
+            (component / "binary.json").write_text(json.dumps(source_metadata))
             translations = component / "translations"
             translations.mkdir()
             (translations / "en.json").write_text("{}")
@@ -92,6 +109,13 @@ class ReleaseTests(unittest.TestCase):
                     os.environ, {"TAG": "v2026.12.25", "REPOSITORY": "example/project"}
                 ):
                     with self.assertRaisesRegex(ValueError, "match"):
+                        package_release.main()
+                source_metadata["sha256"] = "0" * 64
+                (component / "binary.json").write_text(json.dumps(source_metadata))
+                with patch.dict(
+                    os.environ, {"TAG": "v2026.12.24", "REPOSITORY": "example/project"}
+                ):
+                    with self.assertRaisesRegex(ValueError, "Source binary metadata"):
                         package_release.main()
             finally:
                 os.chdir(previous)
