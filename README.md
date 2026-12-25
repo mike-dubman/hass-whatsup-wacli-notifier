@@ -10,7 +10,7 @@ has a [Notify API](https://www.home-assistant.io/integrations/notify/) entity:
 send text with `notify.send_message` or media with `wacli_notify.send_media`.
 Messages received from configured chats become Home Assistant events, so your
 automations can interpret them, act, and reply through the same notify entity.
-The integration does not run actions or an AI conversation agent by itself.
+The integration does not run arbitrary HA actions or an AI conversation agent.
 See the [spec](spec.md) and [changelog](CHANGELOG.md).
 
 ## Why
@@ -41,14 +41,13 @@ See the [spec](spec.md) and [changelog](CHANGELOG.md).
    [`notify.send_message`](https://www.home-assistant.io/actions/notify.send_message/).
    You can use the same action and notify entity in Home Assistant automations
    and scripts to send WhatsApp messages.
-6. To enable command events, open **Configure** on one group destination and
-   choose **One selected person in this group** or **All current members of this
-   group**. The latter includes gate commands: adding a group member grants
-   them command access. Commands are disabled by default and never accepted
-   from one-to-one chats.
-7. Send `/status` in that group and use the read-only example below to verify
-   a receive-and-reply automation. Messages sent from the paired phone qualify;
-   messages sent by this installation are excluded to prevent reply loops.
+6. To enable the built-in `/status` reply, open **Configure** on one group
+   destination. Choose **One selected person in this group** or
+   **All current members of this group**. Status access is disabled by default and is not available in
+   one-to-one chats.
+7. Send `/status` in that group to receive the integration version, destination
+   types and names, and notify entity IDs. Messages sent from the paired phone
+   qualify; messages sent by this installation are excluded to prevent reply loops.
 
 ## Examples
 
@@ -96,7 +95,7 @@ data:
   entity_id: notify.whatsapp_home
   source: /media/camera.jpg
   mode: image
-  caption: "\U0001F6A8 Motion detected at the gate. See the snapshot."
+  caption: "\U0001F6A8 Motion detected. See the snapshot."
 ```
 
 ### File attachment
@@ -135,44 +134,31 @@ recipient override.
 Stickers are not currently exposed by this integration. Upstream `wacli` has a
 separate sticker command; `wacli_notify.send_media` does not invoke it.
 
-### Incoming messages and commands
+### Incoming messages and status
 
-The integration runs one supervised `wacli sync --follow` listener for the
-paired sender. Recent messages from configured chats produce
-`wacli_notify_message` events with `entry_id`, `chat_jid`, `sender_jid`,
-`message_id`, `timestamp`, `text`, and `media_type`. Messages from other chats
-and sends made by this `wacli` installation are ignored. Messages sent from a
-phone or other linked device on the same account can be received. A recognized `/boiler`, `/wicket`, `/gate`,
-`/test`, `/loop`, or `/status` message also produces `wacli_notify_command` only
-when command access is enabled for that group. **One selected person** accepts
-only that synced contact. **All current members** checks live group membership
-for every recognized command and rejects the command if the lookup fails.
-Direct chats never produce command events. Same-account messages use `wacli`'s
-read-only message-wait feed, which excludes this installation's own sends;
-other incoming messages continue through the signed local webhook. The
-command event adds `command`, an `args` list, and `chat_id: wacli` for shared
-HA reply scripts. Group administrators
-must treat membership changes as physical-access changes when gate automations
-consume these events.
+Incoming messages from configured chats appear on Home Assistant's event bus
+as `wacli_notify_message` events. An automation can react to the message and
+reply with `notify.send_message` using that chat's notify entity. For example,
+someone sends `ping` in a group, an HA automation receives the event, and the
+group's notify entity sends back `pong`. Messages sent by this integration are
+not fed back into HA, avoiding reply loops.
 
-Receiving an event does not execute a Home Assistant action or send a reply.
-Connect the authorized command event to your own HA automation or script, and
-use the group's notify entity for replies. Do not use the general message event
-to open a gate. The listener accepts only signed callbacks from local loopback;
-callbacks older than 10 minutes are ignored. WhatsApp history and webhook
-delivery are best effort, so this is not a guaranteed command queue.
+In a group with status access enabled, `/status` gets an automatic reply with
+the integration version and configured destination types, names, and notify
+entity IDs. No HA automation is needed for that reply. Other slash text remains
+an ordinary message and does not invoke an integration command. See the
+[spec](spec.md) for the event fields and security model.
 
 ### Reply bot for ordinary text
 
-This automation demonstrates a two-way, read-only bot without a cloud model.
-It responds to an ordinary `status` or `how is HA?` message in one configured
-group; slash commands continue through the separate authorized command event.
-Replace `YOUR_GROUP_JID@g.us` with the `chat_jid` from a
+This automation demonstrates a two-way bot without a cloud model. It replies
+`pong` to an ordinary `ping` message in one configured group. Replace
+`YOUR_GROUP_JID@g.us` with the `chat_jid` from a
 `wacli_notify_message` event and replace the notify entity with that group's
 entity ID:
 
 ```yaml
-alias: WhatsApp Group Status Bot
+alias: WhatsApp Group Ping Bot
 triggers:
   - trigger: event
     event_type: wacli_notify_message
@@ -181,15 +167,13 @@ triggers:
 conditions:
   - condition: template
     value_template: >-
-      {{ trigger.event.data.text | lower | trim in ['status', 'how is ha?'] }}
+      {{ trigger.event.data.text | lower | trim == 'ping' }}
 actions:
   - action: notify.send_message
     target:
       entity_id: notify.whatsapp_home
     data:
-      message: >-
-        Home Assistant is responding at {{ now().strftime('%Y-%m-%d %H:%M:%S') }}.
-        Entities: {{ states | count }}.
+      message: pong
 mode: single
 ```
 
@@ -200,7 +184,7 @@ messages to [`conversation.process`](https://www.home-assistant.io/actions/conve
 and send its reply back to that group. Replace both JIDs and the entity IDs
 with values from your own HA setup. `YOUR_APPROVED_SENDER_JID` should be the
 `sender_jid` shown in a received `wacli_notify_message` event. Do not use an
-agent that can control gates or other security-sensitive devices.
+agent that can control security-sensitive devices.
 
 ```yaml
 alias: WhatsApp Read-only Conversation Bot
@@ -231,34 +215,21 @@ mode: single
 
 The conversation agent is separate HA configuration; this integration only
 delivers the message and sends the reply. It does not require a cloud model,
-but the agent you choose may use one. The filter excludes slash commands so
-they remain on the separately authorized `wacli_notify_command` path.
+but the agent you choose may use one. The filter excludes slash text so
+`/status` remains the integration's built-in reply.
 
-### Read-only status example
+### Built-in status
 
-The integration authenticates the sender and emits the command event; your HA
-automation decides what to do with it. This example replies to `/status` in
-the approved group without controlling any device. Replace the notify entity
-with your group's entity ID:
+The integration replies to an authorized `/status` in its configured group:
 
-```yaml
-alias: WhatsApp Status Reply
-triggers:
-  - trigger: event
-    event_type: wacli_notify_command
-    event_data:
-      command: /status
-conditions:
-  - condition: template
-    value_template: "{{ trigger.event.data.chat_id == 'wacli' and trigger.event.data.args | length == 0 }}"
-actions:
-  - action: notify.send_message
-    target:
-      entity_id: notify.whatsapp_home
-    data:
-      message: >-
-        Home Assistant is responding at {{ now().strftime('%Y-%m-%d %H:%M:%S') }}.
-        Entities: {{ states | count }};
-        unavailable: {{ states | selectattr('state', 'eq', 'unavailable') | list | count }}.
-mode: single
+```text
+Integration: hass-whatsup-wacli-notifier
+Version: YYYY.MM.DD
+Destinations (2):
+- Group: Home Automation Alerts -> notify.whatsapp_home
+- Person: Alex -> notify.whatsapp_person
 ```
+
+It does not attempt to discover automations or scripts that use those entities.
+Older automations listening for `wacli_notify_command` will no longer receive
+`/status`; you can remove an old status-reply automation after upgrading.

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Replace household-specific slash-command events with a built-in, authorized
+  `/status` reply showing integration version, destination types and names, and
+  registered notify entities.
+- Keep other slash text as ordinary message events; remove the command event
+  to avoid duplicate replies from older status automations.
+- Simplify inbound documentation and status-access wording.
+
 ## 2026.12.25
 
 - Supervised inbound `wacli sync --follow` listener with signed, loopback-only

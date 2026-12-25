@@ -19,8 +19,9 @@ integration does not execute HA actions or run a conversation agent itself.
 3. Keep the executable and paired session separate from integration source and
    from each other. Serialize bounded CLI sends. Run supervised inbound feeds
    and publish authenticated, deduplicated events for configured chats.
-4. Require explicit command approval for one group. Automations, not this
-   integration, decide which event should invoke a service or send a reply.
+4. Require explicit `/status` access approval for one group. The integration
+   replies with its version and notify entity IDs; other received messages
+   remain events for HA automations to handle.
 5. Validate failure behavior with automated tests and real send/receive checks
    on a non-production instance before deploying more broadly.
 
@@ -58,7 +59,7 @@ integration does not execute HA actions or run a conversation agent itself.
 - Preserve WhatsApp's lightweight text formatting; do not render HTML or
   convert arbitrary Markdown into WhatsApp syntax.
 
-### Inbound events and command authorization
+### Inbound events and built-in status
 
 - One supervised `sync --follow` process shares the paired store across all
   destinations. It posts message webhooks only to HA loopback using a private
@@ -70,25 +71,24 @@ integration does not execute HA actions or run a conversation agent itself.
   installation are excluded by its durable local-send marker. A shared message
   ID deduplicator covers the webhook and wait feeds.
 - Publish `wacli_notify_message` only for configured chats, incoming messages,
-  and timestamps no older than 10 minutes. Publish `wacli_notify_command` only
-  for recognized slash commands, including read-only `/status`, in one
-  command-enabled group. An explicit option authorizes either one selected
-  synced contact in that group or all of its current members. The all-member
-  mode must verify membership live for each command and fail closed if that
-  lookup fails or is incomplete. Commands from direct chats are never enabled.
-  Adding a group member in all-member mode grants access to every allowlisted
-  command, including physical gate control; changing membership therefore
-  changes the HA command trust boundary.
+  and timestamps no older than 10 minutes. Reply automatically to exact
+  `/status` only in one status-enabled group. An explicit option authorizes
+  either one selected synced contact in that group or all of its current
+  members. The all-member mode must verify membership live for each request
+  and fail closed if that lookup fails or is incomplete. Direct chats cannot
+  request status. The reply reports the installed integration version and each
+  configured destination's type, display name, and notify entity ID, not
+  automations or scripts. It never exposes phone numbers or JIDs. No command event
+  is emitted, so older event-based status automations cannot send a duplicate.
 - Suppress duplicate `(chat, message ID)` pairs with a bounded, persisted hash
   cache. On process exit, reconnect with bounded backoff; on logout, request
   reauthentication. Cap the local wacli store at 50,000 messages and 500 MiB.
   Webhook delivery and deduplication are best effort, not an exactly-once queue.
-- The integration emits data, not HA actions. Boiler, gate, and test control
-  must be routed by separate HA automations after their reply and audit paths
-  are reviewed. No incoming text becomes an arbitrary service call.
+- The integration emits ordinary-message events and sends its own status
+  reply; it does not execute HA device actions. No incoming text becomes an
+  arbitrary service call.
 - Automations can implement a reply bot using `wacli_notify_message` for
-  harmless text, or act on the authorized `wacli_notify_command` event and
-  reply through the group's notify entity. A conversation agent is optional
+  harmless text and reply through the group's notify entity. A conversation agent is optional
   HA configuration, not part of this integration. It must not receive
   unrestricted authority over gates or other security-sensitive devices.
 - Do not track delivery receipts or ingest inbound media. Events and replies
@@ -210,12 +210,12 @@ cover those cases reliably. Confirm this policy before production use.
 4. A message from a configured chat produces one `wacli_notify_message` event;
    an installation-local send produces none. Messages from a paired phone or
    linked device in the same group can also be received.
-5. Only an approved group sender or a member verified live at command time
-   produces `wacli_notify_command`. Direct chats, stale or replayed messages,
-   and failed membership checks never grant command access.
-6. A read-only `/status` automation can receive, reply, and avoid a reply loop
-   on a non-production HA instance. The integration itself executes no HA
-   device service from inbound text.
+5. Only an approved group sender or a member verified live at request time
+   receives a built-in `/status` reply. Direct chats, stale or replayed messages,
+   and failed membership checks never get a status reply.
+6. `/status` reports the installed version and each destination's type, name,
+   and notify entity ID once on a non-production HA instance, without running a status automation
+   or executing any HA device service.
 7. Offline, revoked-session, unsupported-architecture, bad-checksum, no-exec,
    and ambiguous-timeout cases fail safely with actionable diagnostics.
 

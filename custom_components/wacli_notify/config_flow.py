@@ -331,7 +331,7 @@ class WacliNotifyOptionsFlow(config_entries.OptionsFlow):
             )] = vol.In({
                 COMMAND_ACCESS_DISABLED: "Disabled",
                 COMMAND_ACCESS_CONTACT: "One selected person in this group",
-                COMMAND_ACCESS_GROUP: "All current members of this group (including gate commands)",
+                COMMAND_ACCESS_GROUP: "All current members of this group",
             })
         return self.async_show_form(
             step_id="init",

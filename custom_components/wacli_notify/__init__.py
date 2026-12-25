@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.loader import async_get_integration
 
 from .client import WacliClient, WacliError
 from .const import (
@@ -25,7 +26,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> Non
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Register shared actions and the signed local callback once."""
     register_media_action(hass)
-    bridge = InboundBridge(hass)
+    integration = await async_get_integration(hass, DOMAIN)
+    bridge = InboundBridge(hass, integration.version or "unknown", integration.name)
     hass.data.setdefault(DOMAIN, {})["inbound"] = bridge
     hass.http.register_view(WacliInboundView(bridge))
     return True
