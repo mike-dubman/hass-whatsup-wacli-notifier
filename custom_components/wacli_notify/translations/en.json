@@ -45,11 +45,22 @@
   "options": {
     "step": {
       "init": {
-        "title": "Allowed private media hosts",
-        "description": "Optional comma-separated hostnames or IP addresses for direct private-LAN media URLs. Public URLs must use HTTPS; redirects are not followed.",
-        "data": {"allowed_media_hosts": "Allowed hosts"}
+        "title": "WhatsApp destination options",
+        "description": "Allowed hostlist: enter comma-separated exact hosts for private media URLs, for example camera.lan, 192.168.10.58. No scheme, port, path, wildcard, or CIDR range. Leave blank to block private media URLs.",
+        "data": {"allowed_media_hosts": "Allowed hostlist", "command_access": "Approved command access"},
+        "data_description": {
+          "command_access": "Commands work only in this group. Choose one selected person, or all current group members. All-member access includes gate commands; adding a member grants that access. Messages from the paired phone qualify, but this integration's own sends do not. Live membership lookup must succeed for each command."
+        }
+      },
+      "command_contact": {
+        "title": "Choose the approved person",
+        "data": {"command_sender_jid": "Approved command sender"},
+        "data_description": {"command_sender_jid": "Only this synced contact may issue commands in the configured group. Direct chats cannot issue commands."}
       }
     },
-    "error": {"invalid_media_host": "Enter exact hostnames or IP addresses, without schemes, ports, or wildcards."}
+    "error": {
+      "invalid_media_host": "Enter exact hostnames or IP addresses, without schemes, ports, or wildcards.",
+      "command_group_in_use": "Commands are already enabled for another group. Disable that group first."
+    }
   }
 }

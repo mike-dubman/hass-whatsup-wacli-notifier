@@ -13,10 +13,12 @@ from homeassistant.config_entries import ConfigFlowResult
 
 from .client import WacliClient, WacliError
 from .const import (
-    CONF_ALLOWED_MEDIA_HOSTS, CONF_SENDER_HASH, CONF_TARGET_JID,
-    CONF_TARGET_NAME, CONF_TARGET_TYPE, DOMAIN, TARGET_CONTACT, TARGET_GROUP,
+    COMMAND_ACCESS_CONTACT, COMMAND_ACCESS_DISABLED, COMMAND_ACCESS_GROUP,
+    CONF_ALLOWED_MEDIA_HOSTS, CONF_COMMAND_ACCESS, CONF_COMMAND_SENDER_JID,
+    CONF_SENDER_HASH, CONF_TARGET_JID, CONF_TARGET_NAME, CONF_TARGET_TYPE,
+    DOMAIN, TARGET_CONTACT, TARGET_GROUP, command_access_mode,
 )
-from .installer import InstallError, ensure_binary, paths
+from .installer import InstallError, ensure_binary, installed_binary, paths
 from .media import MediaError, validate_allowed_host
 
 PHONE = "phone"
@@ -269,25 +271,91 @@ class WacliNotifyConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class WacliNotifyOptionsFlow(config_entries.OptionsFlow):
-    """Allow explicit private-LAN media hosts for this destination."""
+    """Set media hosts and one explicit command-access mode for a group."""
+
+    def __init__(self) -> None:
+        self._contact_choices: dict[str, str] | None = None
+        self._pending_hosts: list[str] = []
+
+    async def _command_contacts(self) -> dict[str, str]:
+        if self._contact_choices is not None:
+            return self._contact_choices
+        choices: dict[str, str] = {}
+        try:
+            binary = await self.hass.async_add_executor_job(
+                installed_binary, self.hass.config.config_dir
+            )
+            _binary, store = paths(self.hass.config.config_dir)
+            client = WacliClient(binary, store)
+            choices.update({item["jid"]: item["name"] for item in await client.synced_contacts()})
+        except (InstallError, WacliError, OSError):
+            pass
+        current = self.config_entry.options.get(CONF_COMMAND_SENDER_JID, "")
+        if current and current not in choices:
+            choices[current] = current
+        self._contact_choices = choices
+        return choices
 
     async def async_step_init(self, user_input: dict | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            raw = user_input[CONF_ALLOWED_MEDIA_HOSTS]
+            raw = user_input.get(CONF_ALLOWED_MEDIA_HOSTS, "")
             try:
                 hosts = [
                     validate_allowed_host(host) for host in raw.split(",") if host.strip()
                 ]
             except MediaError:
                 errors[CONF_ALLOWED_MEDIA_HOSTS] = "invalid_media_host"
+            mode = user_input.get(CONF_COMMAND_ACCESS, COMMAND_ACCESS_DISABLED)
+            if mode != COMMAND_ACCESS_DISABLED and any(
+                other.entry_id != self.config_entry.entry_id
+                and command_access_mode(other.options) != COMMAND_ACCESS_DISABLED
+                for other in self.hass.config_entries.async_entries(DOMAIN)
+            ):
+                errors[CONF_COMMAND_ACCESS] = "command_group_in_use"
             if not errors:
-                return self.async_create_entry(
-                    title="", data={CONF_ALLOWED_MEDIA_HOSTS: sorted(set(hosts))}
-                )
+                options = {CONF_ALLOWED_MEDIA_HOSTS: sorted(set(hosts))}
+                if self.config_entry.data.get(CONF_TARGET_TYPE) == TARGET_GROUP:
+                    if mode == COMMAND_ACCESS_CONTACT:
+                        self._pending_hosts = options[CONF_ALLOWED_MEDIA_HOSTS]
+                        return await self.async_step_command_contact()
+                    options[CONF_COMMAND_ACCESS] = mode
+                    options[CONF_COMMAND_SENDER_JID] = ""
+                return self.async_create_entry(title="", data=options)
         current = ", ".join(self.config_entry.options.get(CONF_ALLOWED_MEDIA_HOSTS, []))
+        fields = {vol.Optional(CONF_ALLOWED_MEDIA_HOSTS, default=current): str}
+        if self.config_entry.data.get(CONF_TARGET_TYPE) == TARGET_GROUP:
+            fields[vol.Required(
+                CONF_COMMAND_ACCESS,
+                default=command_access_mode(self.config_entry.options),
+            )] = vol.In({
+                COMMAND_ACCESS_DISABLED: "Disabled",
+                COMMAND_ACCESS_CONTACT: "One selected person in this group",
+                COMMAND_ACCESS_GROUP: "All current members of this group (including gate commands)",
+            })
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({vol.Optional(CONF_ALLOWED_MEDIA_HOSTS, default=current): str}),
+            data_schema=vol.Schema(fields),
             errors=errors,
+        )
+
+    async def async_step_command_contact(self, user_input: dict | None = None) -> ConfigFlowResult:
+        """Select the sole authorized member without allowing arbitrary JIDs."""
+        choices = await self._command_contacts()
+        if user_input is not None and user_input.get(CONF_COMMAND_SENDER_JID) in choices:
+            return self.async_create_entry(title="", data={
+                CONF_ALLOWED_MEDIA_HOSTS: self._pending_hosts,
+                CONF_COMMAND_ACCESS: COMMAND_ACCESS_CONTACT,
+                CONF_COMMAND_SENDER_JID: user_input[CONF_COMMAND_SENDER_JID],
+            })
+        if not choices:
+            return self.async_show_form(
+                step_id="command_contact", data_schema=vol.Schema({}),
+                errors={"base": "no_contacts"},
+            )
+        current = self.config_entry.options.get(CONF_COMMAND_SENDER_JID, "")
+        selected = vol.Required(CONF_COMMAND_SENDER_JID, default=current) if current else vol.Required(CONF_COMMAND_SENDER_JID)
+        return self.async_show_form(
+            step_id="command_contact",
+            data_schema=vol.Schema({selected: vol.In(choices)}),
         )

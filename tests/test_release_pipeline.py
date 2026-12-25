@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from release_checks import BINARY_NAME, COMPONENT, HACS_ZIP_NAME, ZIP_NAME, check_beta, check_promotion, release_files
 from release_notes import notes_for
 
+VERSION = json.loads((COMPONENT / "manifest.json").read_text(encoding="utf-8"))["version"]
+
 
 class PipelineTests(unittest.TestCase):
     def test_source_manifest_has_release_notes(self):
@@ -27,7 +29,7 @@ class PipelineTests(unittest.TestCase):
         (directory / BINARY_NAME).write_bytes(binary)
         (directory / "LICENSE.wacli").write_text("sample license", encoding="utf-8")
         metadata = {
-            "version": "2026.12.24",
+            "version": VERSION,
             "url": f"https://github.com/example/project/releases/download/{tag}/{BINARY_NAME}",
             "sha256": hashlib.sha256(binary).hexdigest(),
         }
@@ -44,7 +46,7 @@ class PipelineTests(unittest.TestCase):
                 hacs.writestr(name.removeprefix(prefix), manual.read(name))
 
     def test_beta_and_promotion_match_source(self):
-        tag = "v2026.12.24-beta.pr12.gaaaaaaaaaaaa.r345"
+        tag = f"v{VERSION}-beta.pr12.gaaaaaaaaaaaa.r345"
         with tempfile.TemporaryDirectory() as temp, patch.dict(
             os.environ, {"GITHUB_REPOSITORY": "example/project"}
         ):
@@ -53,7 +55,7 @@ class PipelineTests(unittest.TestCase):
             candidate = {
                 "pr": 12, "run_id": 345, "sha": "a" * 40,
                 "head_repository": "example/fork", "head_ref": "feature",
-                "version": "2026.12.24",
+                "version": VERSION,
             }
             event = {"workflow_run": {
                 "event": "pull_request", "conclusion": "success", "id": 345,
@@ -68,7 +70,7 @@ class PipelineTests(unittest.TestCase):
             for path, body in zip(paths, (candidate, event, pr), strict=True):
                 path.write_text(json.dumps(body), encoding="utf-8")
             self.assertEqual(check_beta(*paths, directory)["tag"], tag)
-            self.assertEqual(check_promotion(directory, tag), "2026.12.24")
+            self.assertEqual(check_promotion(directory, tag), VERSION)
             pr["head"]["sha"] = "b" * 40
             paths[2].write_text(json.dumps(pr), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "current open PR head"):
@@ -85,7 +87,7 @@ class PipelineTests(unittest.TestCase):
             notes_for("2026.12.26", changelog)
 
     def test_beta_rejects_archive_path_traversal(self):
-        tag = "v2026.12.24-pr12-345"
+        tag = f"v{VERSION}-pr12-345"
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             self.make_beta(directory, tag)
@@ -95,7 +97,7 @@ class PipelineTests(unittest.TestCase):
                 release_files(directory, tag, "example/project", compare_source=False)
 
     def test_beta_rejects_mismatched_hacs_zip(self):
-        tag = "v2026.12.24-pr12-345"
+        tag = f"v{VERSION}-pr12-345"
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             self.make_beta(directory, tag)

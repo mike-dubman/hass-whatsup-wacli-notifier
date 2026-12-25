@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026.12.25
+
+- Supervised inbound `wacli sync --follow` listener with signed, loopback-only
+  callbacks and bounded recent-message events for configured chats.
+- Explicit group-and-sender approval, or live-verified all-member group access,
+  for boiler, gate, and test command events;
+  commands remain HA automation events, not direct service calls.
+- Read-only `/status` command event and HA automation example for testing the
+  receive/reply path without device integrations.
+- Persistent duplicate suppression for command IDs and private webhook secret.
+- Read-only same-account message feed that distinguishes phone/linked-device
+  commands from sends made by this installation.
+- Contact picker reads the running sync store without a conflicting refresh and
+  includes larger synced contact lists.
+
 ## 2026.12.24
 
 - Native Home Assistant notify entities for joined WhatsApp groups and synced
