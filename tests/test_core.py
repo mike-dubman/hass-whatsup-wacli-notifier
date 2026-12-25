@@ -27,10 +27,11 @@ def load(name: str):
     return module
 
 
-load("const")
+constants = load("const")
 client = load("client")
 installer = load("installer")
 media = load("media")
+inbound_core = load("inbound_core")
 
 
 class FakeProcess:
@@ -48,6 +49,17 @@ class FakeProcess:
 
 
 class ClientTests(unittest.IsolatedAsyncioTestCase):
+    def test_command_access_defaults_do_not_widen_legacy_entries(self):
+        self.assertEqual(constants.command_access_mode({}), "disabled")
+        self.assertEqual(constants.command_access_mode({"command_sender_jid": "12345678@s.whatsapp.net"}), "contact")
+        self.assertEqual(constants.command_access_mode({"command_access": "group_members"}), "group_members")
+        self.assertEqual(constants.command_access_mode({
+            "command_access": "disabled", "command_sender_jid": "12345678@s.whatsapp.net"
+        }), "disabled")
+        self.assertEqual(constants.command_access_mode({
+            "command_access": "unexpected", "command_sender_jid": "12345678@s.whatsapp.net"
+        }), "disabled")
+
     def test_text_validation_preserves_unicode_and_format(self):
         self.assertEqual(client.validate_message("שלום *bold*\r\nnext"), "שלום *bold*\nnext")
         for value in ("", " \n", "bad\x00char", "x" * 4097):
@@ -91,6 +103,54 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
         sender.run = AsyncMock(side_effect=[{}, [{"JID": "123@g.us", "Name": "Home"}]])
         self.assertEqual(await sender.groups(), [{"jid": "123@g.us", "name": "Home"}])
 
+    async def test_live_group_membership_accepts_phone_and_lid_identities(self):
+        sender = client.WacliClient(Path("/bin/wacli"), Path("/store"))
+        sender.run = AsyncMock(return_value={
+            "JID": "123@g.us", "ParticipantCount": 1,
+            "Participants": [{"JID": "999@lid", "PhoneNumber": "12345678@s.whatsapp.net"}],
+        })
+        self.assertEqual(await sender.group_members("123@g.us"), {
+            "999@lid", "12345678@s.whatsapp.net"
+        })
+        sender.run.assert_awaited_once_with("groups", "info", "--jid", "123@g.us", timeout=3)
+        sender.run = AsyncMock(return_value={"JID": "123@g.us", "Participants": []})
+        with self.assertRaises(client.WacliError):
+            await sender.group_members("123@g.us")
+        sender.run = AsyncMock(return_value={
+            "JID": "123@g.us", "ParticipantCount": "1",
+            "Participants": [{"JID": "999@lid"}],
+        })
+        with self.assertRaises(client.WacliError):
+            await sender.group_members("123@g.us")
+        sender.run = AsyncMock(return_value={
+            "JID": "123@g.us", "ParticipantCount": 2,
+            "Participants": [{"JID": "999@lid"}],
+        })
+        with self.assertRaises(client.WacliError):
+            await sender.group_members("123@g.us")
+
+    async def test_message_wait_excludes_local_sends_and_accepts_timeout_checkpoint(self):
+        sender = client.WacliClient(Path("/bin/wacli"), Path("/store"))
+        data = {"success": True, "data": {
+            "local_send": False, "message": None, "next_checkpoint": "checkpoint-1",
+        }}
+        process = types.SimpleNamespace(
+            returncode=3,
+            communicate=AsyncMock(return_value=(json.dumps(data).encode(), b"timeout")),
+        )
+        with patch.object(client.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)) as start:
+            self.assertEqual(
+                await sender.wait_message(("123@g.us",), None), data["data"]
+            )
+        self.assertIn("--exclude-local-sends", start.call_args.args)
+        self.assertIn("--read-only", start.call_args.args)
+        data["data"]["local_send"] = None
+        process.returncode = 0
+        process.communicate.return_value = (json.dumps(data).encode(), b"")
+        with patch.object(client.asyncio, "create_subprocess_exec", AsyncMock(return_value=process)):
+            with self.assertRaises(client.WacliError):
+                await sender.wait_message(("123@g.us",), "checkpoint-1")
+
     async def test_contact_list_uses_synced_phone_identity(self):
         sender = client.WacliClient(Path("/bin/wacli"), Path("/store"))
         sender.run = AsyncMock(side_effect=[{}, [
@@ -102,6 +162,28 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             {"jid": "12345678@s.whatsapp.net", "name": "Dan"},
             {"jid": "87654321@s.whatsapp.net", "name": "Guest"},
         ])
+
+    async def test_contact_picker_uses_cache_when_follow_holds_writer_lock(self):
+        sender = client.WacliClient(Path("/bin/wacli"), Path("/store"))
+        sender.run = AsyncMock(side_effect=[
+            client.WacliError("store busy"),
+            [{"JID": "12345678@s.whatsapp.net", "Name": "Dan"}],
+        ])
+        self.assertEqual(await sender.contacts(), [
+            {"jid": "12345678@s.whatsapp.net", "name": "Dan"}
+        ])
+
+    async def test_synced_contacts_does_not_refresh_while_listener_owns_store(self):
+        sender = client.WacliClient(Path("/bin/wacli"), Path("/store"))
+        sender.run = AsyncMock(return_value=[
+            {"jid": "12345678@s.whatsapp.net", "name": "Dan", "phone": "12345678"}
+        ])
+        self.assertEqual(await sender.synced_contacts(), [
+            {"jid": "12345678@s.whatsapp.net", "name": "Dan"}
+        ])
+        sender.run.assert_awaited_once_with(
+            "--read-only", "contacts", "search", "@", "--limit", "5000", timeout=15
+        )
 
     async def test_send_file_uses_fixed_recipient_and_bounded_upload(self):
         process = FakeProcess({"success": True, "data": {"sent": True, "id": "media-id"}})
@@ -192,6 +274,208 @@ class InstallerTests(unittest.TestCase):
                     installer.ensure_binary(config)
             self.assertFalse(binary.exists())
             self.assertEqual(marker.read_bytes(), b"session")
+
+
+class InboundCoreTests(unittest.TestCase):
+    def test_secret_is_private_persistent_and_signed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Path(folder) / "store"
+            store.mkdir(mode=0o700)
+            path, secret = inbound_core.webhook_secret(store)
+            self.assertEqual(inbound_core.webhook_secret(store), (path, secret))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            body = b'{"Text":"hello"}'
+            signature = "sha256=" + __import__("hmac").new(secret, body, hashlib.sha256).hexdigest()
+            self.assertTrue(inbound_core.valid_signature(secret, body, signature))
+            self.assertFalse(inbound_core.valid_signature(secret, body + b" ", signature))
+            self.assertTrue(inbound_core.is_loopback("127.0.0.1"))
+            self.assertFalse(inbound_core.is_loopback("192.168.1.1"))
+            path.chmod(0o644)
+            with self.assertRaises(ValueError):
+                inbound_core.webhook_secret(store)
+
+    def test_message_filter_and_approved_command(self):
+        from datetime import datetime, timezone, timedelta
+
+        now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+        payload = {
+            "Chat": "123@g.us", "SenderJID": "12345678@s.whatsapp.net", "ID": "abc",
+            "Timestamp": now.isoformat(), "FromMe": False, "Text": "/gate",
+        }
+        def parse(**changes):
+            return inbound_core.normalize_message(
+                json.dumps({**payload, **changes}).encode(), {"123@g.us"}, now
+            )
+
+        message = parse()
+        self.assertEqual(message["text"], "/gate")
+        self.assertEqual(inbound_core.command_from_message(
+            message, "123@g.us", "12345678@s.whatsapp.net"
+        )["command"], "/gate")
+        message["text"] = "/test cam 2"
+        self.assertEqual(inbound_core.command_from_message(
+            message, "123@g.us", "12345678@s.whatsapp.net"
+        )["args"], ["cam", "2"])
+        message["text"] = "/status"
+        self.assertEqual(inbound_core.command_from_message(
+            message, "123@g.us", "12345678@s.whatsapp.net"
+        )["command"], "/status")
+        message["text"] = "/gate"
+        self.assertIsNone(inbound_core.command_from_message(
+            message, "123@g.us", "87654321@s.whatsapp.net"
+        ))
+        self.assertIsNone(parse(FromMe=True))
+        self.assertEqual(
+            inbound_core.normalize_message(
+                json.dumps({**payload, "FromMe": True}).encode(), {"123@g.us"}, now,
+                allow_self=True,
+            )["text"], "/gate",
+        )
+        self.assertIsNone(parse(Chat="999@g.us"))
+        self.assertIsNone(parse(EventType="receipt"))
+        self.assertIsNone(parse(Timestamp=(now - timedelta(minutes=11)).isoformat()))
+        self.assertIsNone(parse(Timestamp=(now + timedelta(minutes=2)).isoformat()))
+        self.assertEqual(inbound_core.message_key(message), inbound_core.message_key(parse()))
+        message["text"] = "/unknown"
+        self.assertIsNone(inbound_core.command_from_message(
+            message, "123@g.us", "12345678@s.whatsapp.net"
+        ))
+
+
+class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_authorized_command_is_deduplicated_and_others_are_not_commands(self):
+        homeassistant = types.ModuleType("homeassistant")
+        components = types.ModuleType("homeassistant.components")
+        http = types.ModuleType("homeassistant.components.http")
+        http.HomeAssistantView = type("HomeAssistantView", (), {})
+        helpers = types.ModuleType("homeassistant.helpers")
+        storage = types.ModuleType("homeassistant.helpers.storage")
+
+        class Store:
+            def __init__(self, *_args):
+                self.saved = None
+
+            async def async_load(self):
+                return None
+
+            def async_delay_save(self, callback, _delay):
+                self.saved = callback()
+
+            async def async_save(self, data):
+                self.saved = data
+
+        storage.Store = Store
+        aiohttp = types.ModuleType("aiohttp")
+        web = types.ModuleType("aiohttp.web")
+        web.Request = type("Request", (), {})
+        web.Response = type("Response", (), {})
+        aiohttp.web = web
+        modules = {
+            "homeassistant": homeassistant,
+            "homeassistant.components": components,
+            "homeassistant.components.http": http,
+            "homeassistant.helpers": helpers,
+            "homeassistant.helpers.storage": storage,
+            "aiohttp": aiohttp,
+            "aiohttp.web": web,
+        }
+        with patch.dict(sys.modules, modules):
+            inbound = load("inbound")
+        hass = types.SimpleNamespace(bus=types.SimpleNamespace(async_fire=MagicMock()))
+        bridge = inbound.InboundBridge(hass)
+        entry = types.SimpleNamespace(
+            entry_id="group-entry",
+            data={"target_jid": "123@g.us", "target_type": "group"},
+            options={"command_sender_jid": "12345678@s.whatsapp.net"},
+        )
+        bridge._entries[entry.entry_id] = entry
+        from datetime import datetime, timezone
+
+        payload = {
+            "Chat": "123@g.us", "SenderJID": "12345678@s.whatsapp.net",
+            "ID": "msg-1", "Timestamp": datetime.now(timezone.utc).isoformat(),
+            "FromMe": False, "Text": "/gate",
+        }
+        await bridge.async_receive(json.dumps(payload).encode())
+        self.assertEqual(
+            [call.args[0] for call in hass.bus.async_fire.call_args_list],
+            ["wacli_notify_message", "wacli_notify_command"],
+        )
+        self.assertEqual(hass.bus.async_fire.call_args.args[1]["command"], "/gate")
+        await bridge.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 2)
+        payload.update(ID="msg-2", SenderJID="87654321@s.whatsapp.net")
+        await bridge.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 3)
+        self.assertEqual(len(bridge._seen_store.saved["keys"]), 1)
+        after_restart = inbound.InboundBridge(hass)
+        after_restart._entries[entry.entry_id] = entry
+        after_restart._command_seen.extend(bridge._seen_store.saved["keys"])
+        after_restart._command_seen_set = set(after_restart._command_seen)
+        payload.update(ID="msg-1", SenderJID="12345678@s.whatsapp.net")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 3)
+        entry.options = {"command_access": "group_members"}
+        after_restart._client = types.SimpleNamespace(
+            group_members=AsyncMock(return_value={"87654321@s.whatsapp.net"})
+        )
+        payload.update(ID="msg-3", SenderJID="87654321@s.whatsapp.net")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 5)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_command")
+        payload.update(ID="msg-4")
+        after_restart._client.group_members.return_value = set()
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 6)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
+        payload.update(ID="msg-5")
+        after_restart._client.group_members.side_effect = client.WacliError("network unavailable")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 7)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
+        entry.data = {"target_jid": "87654321@s.whatsapp.net", "target_type": "contact"}
+        after_restart._client.group_members.side_effect = None
+        after_restart._client.group_members.return_value = {"87654321@s.whatsapp.net"}
+        payload.update(ID="msg-6", Chat="87654321@s.whatsapp.net")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 8)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
+        entry.data = {"target_jid": "123@g.us", "target_type": "group"}
+        entry.options = {"command_access": "disabled"}
+        payload.update(ID="msg-7", Chat="123@g.us")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
+        entry.options = {"command_access": "group_members"}
+        payload.update(ID="msg-8", FromMe=True)
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        after_restart._client.group_members = AsyncMock(
+            return_value={"87654321@s.whatsapp.net"}
+        )
+        record = {
+            "ChatJID": "123@g.us", "MsgID": "msg-8",
+            "SenderJID": "87654321@s.whatsapp.net",
+            "Timestamp": payload["Timestamp"], "FromMe": True, "Text": "/gate",
+        }
+        async def read_once(_chats, _checkpoint):
+            after_restart._wait_chats = ()
+            return {"next_checkpoint": "next", "local_send": True, "message": record}
+
+        after_restart._wait_chats = ("123@g.us",)
+        after_restart._client.wait_message = read_once
+        await after_restart._read_same_account_messages(("123@g.us",))
+        self.assertEqual(hass.bus.async_fire.call_count, 9)
+
+        async def read_phone(_chats, _checkpoint):
+            after_restart._wait_chats = ()
+            return {"next_checkpoint": "next", "local_send": False, "message": record}
+
+        after_restart._wait_chats = ("123@g.us",)
+        after_restart._client.wait_message = read_phone
+        await after_restart._read_same_account_messages(("123@g.us",))
+        self.assertEqual(hass.bus.async_fire.call_count, 11)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_command")
 
 
 class MediaTests(unittest.TestCase):
@@ -318,6 +602,10 @@ class TranslationTests(unittest.TestCase):
             set(shipped["config"]["step"]["destination"]["menu_options"]),
             {"group", "contact"},
         )
+        options = shipped["options"]["step"]["init"]
+        self.assertIn("Allowed hostlist:", options["description"])
+        self.assertEqual(set(options["data_description"]), {"command_access"})
+        self.assertNotEqual(options["data"]["command_access"], "command_access")
 
 
 class MigrationTests(unittest.IsolatedAsyncioTestCase):
@@ -334,6 +622,9 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         ha_exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
         services = types.ModuleType("wacli_notify.services")
         services.register_media_action = MagicMock()
+        inbound = types.ModuleType("wacli_notify.inbound")
+        inbound.InboundBridge = MagicMock()
+        inbound.WacliInboundView = MagicMock()
         modules = {
             "homeassistant": homeassistant,
             "homeassistant.config_entries": ha_config_entries,
@@ -341,6 +632,7 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
             "homeassistant.core": ha_core,
             "homeassistant.exceptions": ha_exceptions,
             "wacli_notify.services": services,
+            "wacli_notify.inbound": inbound,
         }
         spec = importlib.util.spec_from_file_location(
             "wacli_notify", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)]

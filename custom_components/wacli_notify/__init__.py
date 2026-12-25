@@ -10,15 +10,24 @@ from .const import (
     CONF_GROUP_JID, CONF_GROUP_NAME, CONF_SENDER_HASH, CONF_TARGET_JID,
     CONF_TARGET_NAME, CONF_TARGET_TYPE, DOMAIN, TARGET_GROUP,
 )
+from .inbound import InboundBridge, WacliInboundView
 from .installer import InstallError, installed_binary, paths
 from .services import register_media_action
 
 PLATFORMS = [Platform.NOTIFY]
 
 
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apply an approved command sender change without restarting HA."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the media action once, independently of destination count."""
+    """Register shared actions and the signed local callback once."""
     register_media_action(hass)
+    bridge = InboundBridge(hass)
+    hass.data.setdefault(DOMAIN, {})["inbound"] = bridge
+    hass.http.register_view(WacliInboundView(bridge))
     return True
 
 
@@ -61,9 +70,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady("Could not check wacli pairing") from exc
     entry.runtime_data = client
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await runtime["inbound"].async_add_entry(entry, client)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload one notify entity without removing the shared sender session."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await hass.data[DOMAIN]["inbound"].async_remove_entry(entry.entry_id)
+    return unloaded

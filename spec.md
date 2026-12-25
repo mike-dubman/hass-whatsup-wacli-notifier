@@ -2,45 +2,31 @@
 
 ## Summary
 
-Build a Home Assistant custom integration that sends WhatsApp alerts
-through a locally installed `wacli` binary. It should expose native notify
-entities, keep pairing state across HA upgrades, and report send failures without
-claiming that WhatsApp server acceptance proves delivery. Validate first on a
-non-production Home Assistant instance before deploying to a primary instance.
+Provide two-way WhatsApp transport for Home Assistant through a locally
+installed `wacli` binary. Each configured destination has a native notify
+entity for outbound messages; incoming messages become HA events for
+automations to handle and reply to. Pairing survives HA upgrades. The
+integration does not execute HA actions or run a conversation agent itself.
 
 ## Approach
 
-1. Use one WhatsApp group as the version 1 destination. Do not expand to
-   individual recipients without a new spec review.
-2. Build the pinned upstream source as a static Linux amd64 artifact in CI,
+1. Pair one WhatsApp sender and create separate entries for synced contacts
+   or joined groups. Each entry owns a stable notify entity.
+2. Build pinned upstream source as a static Linux amd64 artifact in CI,
    publish it with an integration release, then prove that it executes in a
    supported Home Assistant instance and persists in its configuration directory
    without broader permissions.
-3. Implement a HA config flow for installation and pairing, plus native notify
-  entities backed by bounded, serialized CLI calls. Keep the executable and
-  session separate from integration source and from each other. Version 1 sends
-  plain text only and does not run a continuous message listener.
-4. Validate failure behavior with automated tests and real sends on a
-   non-production instance. Deploy more broadly only after acceptance checks pass.
+3. Keep the executable and paired session separate from integration source and
+   from each other. Serialize bounded CLI sends. Run supervised inbound feeds
+   and publish authenticated, deduplicated events for configured chats.
+4. Require explicit command approval for one group. Automations, not this
+   integration, decide which event should invoke a service or send a reply.
+5. Validate failure behavior with automated tests and real send/receive checks
+   on a non-production instance before deploying more broadly.
 
-## Version scope
+## Current scope
 
-### Version 1: plain-text send-only MVP
-
-- Provide pairing, one approved WhatsApp group destination, a native notify
-  entity, plain-text sending, send diagnostics, and re-pairing.
-- Do not accept media paths, media URLs, inline images, or file attachments in
-  this version. Plain-text messages may contain links. Reject unsupported media
-  options rather than silently dropping them.
-- Do not receive messages, publish inbound HA events, process replies, track
-  delivery receipts, or execute commands from WhatsApp. Do not start
-  `wacli sync --follow` solely for notifications.
-- A successful send means WhatsApp accepted the message, not that any recipient
-  received or read it. Critical alerts retain an independent notification path.
-- Preserve WhatsApp's lightweight formatting in text messages; version 1 does
-  not render HTML or convert arbitrary Markdown into WhatsApp syntax.
-
-### Version 2: multiple destinations and outbound media
+### Destinations and outbound messages
 
 - Keep one paired sender and one private `wacli` store per HA instance. Allow
   multiple config entries, each bound to one approved group JID or one contact
@@ -67,45 +53,57 @@ non-production Home Assistant instance before deploying to a primary instance.
   destination and reload entries so unavailable notify entities recover.
   Removing one entry must not remove the shared paired store. A send timeout
   remains an unknown outcome, not an automatic retry.
-- This release adds outbound media only. Inbound messages, replies and media
-  receipt processing remain separate work requiring review.
+- A successful send means WhatsApp accepted the message, not that any recipient
+  received or read it. Critical alerts retain an independent notification path.
+- Preserve WhatsApp's lightweight text formatting; do not render HTML or
+  convert arbitrary Markdown into WhatsApp syntax.
 
-### Future inbound release
+### Inbound events and command authorization
 
-- Add a supervised inbound listener that normalizes received WhatsApp messages
-  into HA events. Do not execute commands or send automatic replies without a
-  separate security review. Specify reconnect, backlog, and message retention
-  behavior before implementing the listener.
-
-### Future version: two-way commands and replies
-
-- Build on the future inbound events, preserving transport-specific event
-  data and sender identity for authorization.
-- Follow a transport-neutral command architecture: incoming transport event ->
-  authorization and deduplication -> HA automation or shared command handler ->
-  HA script/service -> reply to the originating WhatsApp chat through `wacli`.
-- Authorize both the chat/group and individual sender, reject messages sent by
-  the paired account, and reject stale or replayed message IDs before invoking
-  a command. Validate command length and syntax after authorization. Keep
-  inbound text untrusted; it must never become an unrestricted HA service call
-  or shell command.
-- Separate read-only replies or status requests from commands that change home
-  state. Gate-opening commands require their own explicit security review and
-  approval before they can be enabled.
-- Define safe reply correlation and any private webhook authentication in a
-  later spec review. None is required for the version 1 send-only MVP.
+- One supervised `sync --follow` process shares the paired store across all
+  destinations. It posts message webhooks only to HA loopback using a private
+  on-disk HMAC secret. The unauthenticated HA HTTP view requires both loopback
+  origin and a valid signature over the exact bounded request body.
+- A read-only `messages wait --exclude-local-sends` process receives messages
+  sent from the paired account's phone or other linked devices. Only these
+  same-account messages are accepted from this feed; sends made by this `wacli`
+  installation are excluded by its durable local-send marker. A shared message
+  ID deduplicator covers the webhook and wait feeds.
+- Publish `wacli_notify_message` only for configured chats, incoming messages,
+  and timestamps no older than 10 minutes. Publish `wacli_notify_command` only
+  for recognized slash commands, including read-only `/status`, in one
+  command-enabled group. An explicit option authorizes either one selected
+  synced contact in that group or all of its current members. The all-member
+  mode must verify membership live for each command and fail closed if that
+  lookup fails or is incomplete. Commands from direct chats are never enabled.
+  Adding a group member in all-member mode grants access to every allowlisted
+  command, including physical gate control; changing membership therefore
+  changes the HA command trust boundary.
+- Suppress duplicate `(chat, message ID)` pairs with a bounded, persisted hash
+  cache. On process exit, reconnect with bounded backoff; on logout, request
+  reauthentication. Cap the local wacli store at 50,000 messages and 500 MiB.
+  Webhook delivery and deduplication are best effort, not an exactly-once queue.
+- The integration emits data, not HA actions. Boiler, gate, and test control
+  must be routed by separate HA automations after their reply and audit paths
+  are reviewed. No incoming text becomes an arbitrary service call.
+- Automations can implement a reply bot using `wacli_notify_message` for
+  harmless text, or act on the authorized `wacli_notify_command` event and
+  reply through the group's notify entity. A conversation agent is optional
+  HA configuration, not part of this integration. It must not receive
+  unrestricted authority over gates or other security-sensitive devices.
+- Do not track delivery receipts or ingest inbound media. Events and replies
+  are best effort, not a guaranteed command queue.
 
 ## Recipient model
 
-- Version 1 pairs one dedicated sender account and configures one WhatsApp
-  group by its stable `@g.us` JID. The sender must be a group member.
-- Expose one notify entity for the group. Use the JID, not the mutable group
-  name, as its unique ID and send target.
-- Group membership is managed in WhatsApp, not in HA. The sender account must
-  be different from the personal account expected to receive a phone alert.
-- Neither `notify.send_message` data nor message text may override the
-  configured group. Individual recipients and multiple senders are out of
-  scope for version 1.
+- Pair one sender account per HA instance. Configure multiple destinations
+  from that account's joined groups and synced contacts, one per entry. Use
+  the stable JID, not the mutable display name, for the entity unique ID.
+- Group membership is managed in WhatsApp, not in HA. The paired phone may
+  send messages to a configured group; the local `wacli` installation's own
+  sends are excluded from inbound events to prevent reply loops.
+- Neither `notify.send_message` data nor message text may override an entry's
+  configured destination. Multiple paired sender accounts are out of scope.
 
 ## Installation and storage
 
@@ -201,19 +199,23 @@ unavailable notify entity, and even an acknowledged WhatsApp send is not proof
 of delivery. A failure-only fallback would reduce duplicate alerts but cannot
 cover those cases reliably. Confirm this policy before production use.
 
-## Version 1 acceptance criteria
+## Acceptance criteria
 
-1. A test HA instance exposes one stable notify entity for the configured group JID.
-2. Pairing and a real send observed by a different WhatsApp account work
-   without a separate helper container or a manually installed binary.
-3. The group receives one message; a failed send is visible as
-   a failure and does not duplicate a successful send.
-4. Version 1 accepts plain text and rejects media options without sending a
-   misleading text-only substitute.
-5. Renaming the WhatsApp group preserves the entity's unique ID and the paired
-   sender session.
-6. HA restart, container recreation, and integration update preserve the binary
-   and the private store; a binary update preserves the paired session.
+1. A test HA instance exposes one stable notify entity per configured group or
+   contact and can send a real text message and media without a helper container.
+2. Renaming a destination preserves its entity unique ID and paired session;
+   adding another destination does not require a second sender.
+3. HA restart, container recreation, and integration update preserve the binary
+   and private store; a binary update preserves the paired session.
+4. A message from a configured chat produces one `wacli_notify_message` event;
+   an installation-local send produces none. Messages from a paired phone or
+   linked device in the same group can also be received.
+5. Only an approved group sender or a member verified live at command time
+   produces `wacli_notify_command`. Direct chats, stale or replayed messages,
+   and failed membership checks never grant command access.
+6. A read-only `/status` automation can receive, reply, and avoid a reply loop
+   on a non-production HA instance. The integration itself executes no HA
+   device service from inbound text.
 7. Offline, revoked-session, unsupported-architecture, bad-checksum, no-exec,
    and ambiguous-timeout cases fail safely with actionable diagnostics.
 
