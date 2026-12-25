@@ -8,16 +8,17 @@ from collections import deque
 
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.storage import Store
 
 from .client import WacliAuthError, WacliError
 from .const import (
     COMMAND_ACCESS_CONTACT, COMMAND_ACCESS_DISABLED, COMMAND_ACCESS_GROUP,
-    CONF_COMMAND_SENDER_JID, CONF_TARGET_JID, CONF_TARGET_TYPE, DOMAIN,
-    TARGET_GROUP, command_access_mode,
+    CONF_COMMAND_SENDER_JID, CONF_TARGET_JID, CONF_TARGET_NAME, CONF_TARGET_TYPE,
+    DOMAIN, TARGET_CONTACT, TARGET_GROUP, command_access_mode,
 )
 from .inbound_core import (
-    EVENT_COMMAND, EVENT_MESSAGE, MAX_BODY_BYTES, command_from_message,
+    EVENT_MESSAGE, MAX_BODY_BYTES, is_authorized_status,
     is_loopback, message_key, normalize_message, valid_signature, webhook_secret,
 )
 
@@ -55,8 +56,12 @@ class WacliInboundView(HomeAssistantView):
 class InboundBridge:
     """One listener for all configured destinations sharing a sender store."""
 
-    def __init__(self, hass) -> None:
+    def __init__(
+        self, hass, version: str = "unknown", name: str = "hass-whatsup-wacli-notifier"
+    ) -> None:
         self.hass = hass
+        self.version = version
+        self.name = name
         self.secret: bytes | None = None
         self._secret_path = None
         self._entries: dict[str, object] = {}
@@ -167,52 +172,91 @@ class InboundBridge:
             key = message_key(message)
             if key in self._seen_set or key in self._command_seen_set:
                 return
-            command = await self._authorized_command(entry, message)
+            status_requested = await self._authorized_status(entry, message)
             if len(self._seen) == _MAX_SEEN:
                 self._seen_set.discard(self._seen[0])
             self._seen.append(key)
             self._seen_set.add(key)
             event = {**message, "entry_id": entry.entry_id}
-            if command is not None:
+            if status_requested:
                 if len(self._command_seen) == _MAX_SEEN:
                     self._command_seen_set.discard(self._command_seen[0])
                 self._command_seen.append(key)
                 self._command_seen_set.add(key)
                 await self._seen_store.async_save({"keys": list(self._command_seen)})
             self.hass.bus.async_fire(EVENT_MESSAGE, event)
-            if command is not None:
-                self.hass.bus.async_fire(
-                    EVENT_COMMAND, {**command, "entry_id": entry.entry_id, "chat_id": "wacli"}
+            if status_requested:
+                self.hass.async_create_background_task(
+                    self._send_status(message["chat_jid"]), "wacli status reply"
                 )
 
-    async def _authorized_command(self, entry, message: dict) -> dict | None:
+    async def _send_status(self, chat_jid: str) -> None:
+        """Reply once with integration-owned information, not HA automation data."""
+        registry = er.async_get(self.hass)
+        destinations = []
+        for entry in self._entries.values():
+            entity_ids = sorted(
+                item.entity_id
+                for item in er.async_entries_for_config_entry(registry, entry.entry_id)
+                if item.entity_id.startswith("notify.")
+            )
+            kind = {
+                TARGET_GROUP: "Group", TARGET_CONTACT: "Person",
+            }.get(entry.data.get(CONF_TARGET_TYPE), "Destination")
+            raw_name = str(entry.data.get(CONF_TARGET_NAME) or "Unnamed")
+            name = " ".join("".join(
+                character if character.isprintable() else " " for character in raw_name
+            ).split())[:60]
+            destinations.append((kind, name, entity_ids[0] if entity_ids else "not registered"))
+        destinations.sort()
+        lines = [
+            f"Integration: {self.name}", f"Version: {self.version}",
+            f"Destinations ({len(destinations)}):",
+        ]
+        lines.extend(
+            f"- {kind}: {name} -> {entity_id}"
+            for kind, name, entity_id in destinations[:10]
+        )
+        if len(destinations) > 10:
+            lines.append(f"... and {len(destinations) - 10} more")
+        if not destinations:
+            lines.append("- None configured")
+        try:
+            await self._client.send(chat_jid, "\n".join(lines))
+        except WacliAuthError:
+            _LOGGER.warning("WhatsApp status reply could not be sent; re-pairing is required")
+            for entry in self._entries.values():
+                entry.async_start_reauth_if_available(self.hass)
+        except (WacliError, ValueError):
+            _LOGGER.warning("WhatsApp status reply could not be sent")
+
+    async def _authorized_status(self, entry, message: dict) -> bool:
         """Fail closed when the selected sender or live group membership cannot be verified."""
         if entry.data.get(CONF_TARGET_TYPE) != TARGET_GROUP:
-            return None
+            return False
         mode = command_access_mode(entry.options)
         if mode == COMMAND_ACCESS_DISABLED:
-            return None
+            return False
         group_jid = entry.data[CONF_TARGET_JID]
         if mode == COMMAND_ACCESS_CONTACT:
             approved = entry.options.get(CONF_COMMAND_SENDER_JID)
             if not isinstance(approved, str):
-                return None
-            return command_from_message(message, group_jid, approved)
+                return False
+            return is_authorized_status(message, group_jid, approved)
         if mode != COMMAND_ACCESS_GROUP:
-            return None
-        command = command_from_message(message, group_jid, message["sender_jid"])
-        if command is None or self._client is None:
-            return None
+            return False
+        if not is_authorized_status(message, group_jid, message["sender_jid"]) or self._client is None:
+            return False
         try:
             members = await self._client.group_members(group_jid)
         except WacliAuthError:
             entry.async_start_reauth_if_available(self.hass)
-            _LOGGER.warning("WhatsApp group membership unavailable; command rejected")
-            return None
+            _LOGGER.warning("WhatsApp group membership unavailable; status request rejected")
+            return False
         except WacliError:
-            _LOGGER.warning("WhatsApp group membership unavailable; command rejected")
-            return None
-        return command if message["sender_jid"] in members else None
+            _LOGGER.warning("WhatsApp group membership unavailable; status request rejected")
+            return False
+        return message["sender_jid"] in members
 
     async def _run(self) -> None:
         """Restart unexpected exits with backoff and stop cleanly on unload."""

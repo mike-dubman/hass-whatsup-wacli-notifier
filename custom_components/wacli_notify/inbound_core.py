@@ -13,7 +13,6 @@ from pathlib import Path
 MAX_BODY_BYTES = 16 * 1024
 MAX_MESSAGE_AGE_SECONDS = 600
 EVENT_MESSAGE = "wacli_notify_message"
-EVENT_COMMAND = "wacli_notify_command"
 
 
 def webhook_secret(store: Path) -> tuple[Path, bytes]:
@@ -108,14 +107,10 @@ def message_key(message: dict) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-def command_from_message(message: dict, approved_chat: str, approved_sender: str) -> dict | None:
-    """Authorize before parsing one of the existing Telegram-style commands."""
-    if message["chat_jid"] != approved_chat or message["sender_jid"] != approved_sender:
-        return None
-    text = message["text"].strip()
-    if not text.startswith("/") or len(text) > 512:
-        return None
-    command, _, args = text.partition(" ")
-    if command not in ("/status", "/boiler", "/wicket", "/gate", "/test", "/loop"):
-        return None
-    return {**message, "command": command, "args": args.split()}
+def is_authorized_status(message: dict, approved_chat: str, approved_sender: str) -> bool:
+    """Accept only exact status text from the approved chat and sender."""
+    return (
+        message["chat_jid"] == approved_chat
+        and message["sender_jid"] == approved_sender
+        and message["text"].strip() == "/status"
+    )

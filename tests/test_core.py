@@ -300,7 +300,7 @@ class InboundCoreTests(unittest.TestCase):
         now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
         payload = {
             "Chat": "123@g.us", "SenderJID": "12345678@s.whatsapp.net", "ID": "abc",
-            "Timestamp": now.isoformat(), "FromMe": False, "Text": "/gate",
+            "Timestamp": now.isoformat(), "FromMe": False, "Text": "/status",
         }
         def parse(**changes):
             return inbound_core.normalize_message(
@@ -308,20 +308,11 @@ class InboundCoreTests(unittest.TestCase):
             )
 
         message = parse()
-        self.assertEqual(message["text"], "/gate")
-        self.assertEqual(inbound_core.command_from_message(
+        self.assertEqual(message["text"], "/status")
+        self.assertTrue(inbound_core.is_authorized_status(
             message, "123@g.us", "12345678@s.whatsapp.net"
-        )["command"], "/gate")
-        message["text"] = "/test cam 2"
-        self.assertEqual(inbound_core.command_from_message(
-            message, "123@g.us", "12345678@s.whatsapp.net"
-        )["args"], ["cam", "2"])
-        message["text"] = "/status"
-        self.assertEqual(inbound_core.command_from_message(
-            message, "123@g.us", "12345678@s.whatsapp.net"
-        )["command"], "/status")
-        message["text"] = "/gate"
-        self.assertIsNone(inbound_core.command_from_message(
+        ))
+        self.assertFalse(inbound_core.is_authorized_status(
             message, "123@g.us", "87654321@s.whatsapp.net"
         ))
         self.assertIsNone(parse(FromMe=True))
@@ -329,17 +320,21 @@ class InboundCoreTests(unittest.TestCase):
             inbound_core.normalize_message(
                 json.dumps({**payload, "FromMe": True}).encode(), {"123@g.us"}, now,
                 allow_self=True,
-            )["text"], "/gate",
+            )["text"], "/status",
         )
         self.assertIsNone(parse(Chat="999@g.us"))
         self.assertIsNone(parse(EventType="receipt"))
         self.assertIsNone(parse(Timestamp=(now - timedelta(minutes=11)).isoformat()))
         self.assertIsNone(parse(Timestamp=(now + timedelta(minutes=2)).isoformat()))
         self.assertEqual(inbound_core.message_key(message), inbound_core.message_key(parse()))
-        message["text"] = "/unknown"
-        self.assertIsNone(inbound_core.command_from_message(
-            message, "123@g.us", "12345678@s.whatsapp.net"
-        ))
+        for rejected in (
+            "/boiler", "/wicket", "/gate", "/test", "/loop",
+            "/status extra", "/unknown",
+        ):
+            message["text"] = rejected
+            self.assertFalse(inbound_core.is_authorized_status(
+                message, "123@g.us", "12345678@s.whatsapp.net"
+            ))
 
 
 class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
@@ -350,6 +345,17 @@ class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
         http.HomeAssistantView = type("HomeAssistantView", (), {})
         helpers = types.ModuleType("homeassistant.helpers")
         storage = types.ModuleType("homeassistant.helpers.storage")
+        entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+        entity_registry.async_get = MagicMock(return_value=object())
+        entity_registry.async_entries_for_config_entry = MagicMock(
+            side_effect=lambda _registry, entry_id: [types.SimpleNamespace(
+                entity_id={
+                    "group-entry": "notify.whatsapp_home",
+                    "person-entry": "notify.whatsapp_person",
+                }[entry_id]
+            )]
+        )
+        helpers.entity_registry = entity_registry
 
         class Store:
             def __init__(self, *_args):
@@ -375,38 +381,74 @@ class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
             "homeassistant.components": components,
             "homeassistant.components.http": http,
             "homeassistant.helpers": helpers,
+            "homeassistant.helpers.entity_registry": entity_registry,
             "homeassistant.helpers.storage": storage,
             "aiohttp": aiohttp,
             "aiohttp.web": web,
         }
         with patch.dict(sys.modules, modules):
             inbound = load("inbound")
-        hass = types.SimpleNamespace(bus=types.SimpleNamespace(async_fire=MagicMock()))
-        bridge = inbound.InboundBridge(hass)
+        tasks = []
+        def schedule(coro, _name):
+            task = asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+
+        async def drain():
+            await asyncio.gather(*tasks)
+            tasks.clear()
+
+        hass = types.SimpleNamespace(
+            bus=types.SimpleNamespace(async_fire=MagicMock()),
+            async_create_background_task=schedule,
+        )
+        bridge = inbound.InboundBridge(hass, "2026.12.25", "hass-whatsup-wacli-notifier")
+        bridge._client = types.SimpleNamespace(send=AsyncMock(return_value="accepted"))
         entry = types.SimpleNamespace(
             entry_id="group-entry",
-            data={"target_jid": "123@g.us", "target_type": "group"},
+            data={
+                "target_jid": "123@g.us", "target_type": "group",
+                "target_name": "Home Automation Alerts",
+            },
             options={"command_sender_jid": "12345678@s.whatsapp.net"},
         )
         bridge._entries[entry.entry_id] = entry
+        bridge._entries["person-entry"] = types.SimpleNamespace(
+            entry_id="person-entry",
+            data={
+                "target_jid": "87654321@s.whatsapp.net", "target_type": "contact",
+                "target_name": "Alex",
+            },
+            options={},
+        )
         from datetime import datetime, timezone
 
         payload = {
             "Chat": "123@g.us", "SenderJID": "12345678@s.whatsapp.net",
             "ID": "msg-1", "Timestamp": datetime.now(timezone.utc).isoformat(),
-            "FromMe": False, "Text": "/gate",
+            "FromMe": False, "Text": "/status",
         }
         await bridge.async_receive(json.dumps(payload).encode())
         self.assertEqual(
             [call.args[0] for call in hass.bus.async_fire.call_args_list],
-            ["wacli_notify_message", "wacli_notify_command"],
+            ["wacli_notify_message"],
         )
-        self.assertEqual(hass.bus.async_fire.call_args.args[1]["command"], "/gate")
+        await drain()
+        recipient, reply = bridge._client.send.call_args.args
+        self.assertEqual(recipient, "123@g.us")
+        self.assertIn("Integration: hass-whatsup-wacli-notifier", reply)
+        self.assertIn("Version: 2026.12.25", reply)
+        self.assertIn("Destinations (2):", reply)
+        self.assertIn("Group: Home Automation Alerts -> notify.whatsapp_home", reply)
+        self.assertIn("Person: Alex -> notify.whatsapp_person", reply)
+        self.assertNotIn("87654321@s.whatsapp.net", reply)
         await bridge.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 2)
+        self.assertEqual(hass.bus.async_fire.call_count, 1)
+        self.assertEqual(bridge._client.send.call_count, 1)
         payload.update(ID="msg-2", SenderJID="87654321@s.whatsapp.net")
         await bridge.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 3)
+        self.assertEqual(hass.bus.async_fire.call_count, 2)
+        self.assertEqual(bridge._client.send.call_count, 1)
         self.assertEqual(len(bridge._seen_store.saved["keys"]), 1)
         after_restart = inbound.InboundBridge(hass)
         after_restart._entries[entry.entry_id] = entry
@@ -414,49 +456,51 @@ class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
         after_restart._command_seen_set = set(after_restart._command_seen)
         payload.update(ID="msg-1", SenderJID="12345678@s.whatsapp.net")
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 3)
+        self.assertEqual(hass.bus.async_fire.call_count, 2)
         entry.options = {"command_access": "group_members"}
         after_restart._client = types.SimpleNamespace(
-            group_members=AsyncMock(return_value={"87654321@s.whatsapp.net"})
+            group_members=AsyncMock(return_value={"87654321@s.whatsapp.net"}),
+            send=AsyncMock(return_value="accepted"),
         )
         payload.update(ID="msg-3", SenderJID="87654321@s.whatsapp.net")
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 5)
-        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_command")
+        await drain()
+        self.assertEqual(hass.bus.async_fire.call_count, 3)
+        self.assertEqual(after_restart._client.send.call_count, 1)
         payload.update(ID="msg-4")
         after_restart._client.group_members.return_value = set()
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 6)
+        self.assertEqual(hass.bus.async_fire.call_count, 4)
         self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
         payload.update(ID="msg-5")
         after_restart._client.group_members.side_effect = client.WacliError("network unavailable")
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 7)
+        self.assertEqual(hass.bus.async_fire.call_count, 5)
         self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
         entry.data = {"target_jid": "87654321@s.whatsapp.net", "target_type": "contact"}
         after_restart._client.group_members.side_effect = None
         after_restart._client.group_members.return_value = {"87654321@s.whatsapp.net"}
         payload.update(ID="msg-6", Chat="87654321@s.whatsapp.net")
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 8)
+        self.assertEqual(hass.bus.async_fire.call_count, 6)
         self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
         entry.data = {"target_jid": "123@g.us", "target_type": "group"}
         entry.options = {"command_access": "disabled"}
         payload.update(ID="msg-7", Chat="123@g.us")
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        self.assertEqual(hass.bus.async_fire.call_count, 7)
         self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
         entry.options = {"command_access": "group_members"}
         payload.update(ID="msg-8", FromMe=True)
         await after_restart.async_receive(json.dumps(payload).encode())
-        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        self.assertEqual(hass.bus.async_fire.call_count, 7)
         after_restart._client.group_members = AsyncMock(
             return_value={"87654321@s.whatsapp.net"}
         )
         record = {
             "ChatJID": "123@g.us", "MsgID": "msg-8",
             "SenderJID": "87654321@s.whatsapp.net",
-            "Timestamp": payload["Timestamp"], "FromMe": True, "Text": "/gate",
+            "Timestamp": payload["Timestamp"], "FromMe": True, "Text": "/status",
         }
         async def read_once(_chats, _checkpoint):
             after_restart._wait_chats = ()
@@ -465,7 +509,7 @@ class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
         after_restart._wait_chats = ("123@g.us",)
         after_restart._client.wait_message = read_once
         await after_restart._read_same_account_messages(("123@g.us",))
-        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        self.assertEqual(hass.bus.async_fire.call_count, 7)
 
         async def read_phone(_chats, _checkpoint):
             after_restart._wait_chats = ()
@@ -474,8 +518,15 @@ class InboundBridgeTests(unittest.IsolatedAsyncioTestCase):
         after_restart._wait_chats = ("123@g.us",)
         after_restart._client.wait_message = read_phone
         await after_restart._read_same_account_messages(("123@g.us",))
-        self.assertEqual(hass.bus.async_fire.call_count, 11)
-        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_command")
+        await drain()
+        self.assertEqual(hass.bus.async_fire.call_count, 8)
+        self.assertEqual(after_restart._client.send.call_count, 2)
+
+        payload.update(ID="msg-9", FromMe=False, Text="/gate")
+        await after_restart.async_receive(json.dumps(payload).encode())
+        self.assertEqual(hass.bus.async_fire.call_count, 9)
+        self.assertEqual(hass.bus.async_fire.call_args.args[0], "wacli_notify_message")
+        self.assertEqual(after_restart._client.send.call_count, 2)
 
 
 class MediaTests(unittest.TestCase):
@@ -620,6 +671,8 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         ha_exceptions = types.ModuleType("homeassistant.exceptions")
         ha_exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
         ha_exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
+        ha_loader = types.ModuleType("homeassistant.loader")
+        ha_loader.async_get_integration = AsyncMock()
         services = types.ModuleType("wacli_notify.services")
         services.register_media_action = MagicMock()
         inbound = types.ModuleType("wacli_notify.inbound")
@@ -631,6 +684,7 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
             "homeassistant.const": ha_const,
             "homeassistant.core": ha_core,
             "homeassistant.exceptions": ha_exceptions,
+            "homeassistant.loader": ha_loader,
             "wacli_notify.services": services,
             "wacli_notify.inbound": inbound,
         }

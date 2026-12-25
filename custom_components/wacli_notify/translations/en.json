@@ -47,9 +47,9 @@
       "init": {
         "title": "WhatsApp destination options",
         "description": "Allowed hostlist: enter comma-separated exact hosts for private media URLs, for example camera.lan, 192.168.10.58. No scheme, port, path, wildcard, or CIDR range. Leave blank to block private media URLs.",
-        "data": {"allowed_media_hosts": "Allowed hostlist", "command_access": "Approved command access"},
+        "data": {"allowed_media_hosts": "Allowed hostlist", "command_access": "Status access"},
         "data_description": {
-          "command_access": "Commands work only in this group. Choose one selected person, or all current group members. All-member access includes gate commands; adding a member grants that access. Messages from the paired phone qualify, but this integration's own sends do not. Live membership lookup must succeed for each command."
+          "command_access": "Allow /status to reply with this integration's version and notify entity IDs. Choose one selected person or all current group members. Messages from the paired phone qualify, but this integration's own sends do not. Live membership lookup must succeed for each reply."
         }
       },
       "command_contact": {
