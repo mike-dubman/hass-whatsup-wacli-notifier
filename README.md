@@ -16,8 +16,13 @@ See the [spec](spec.md) and [changelog](CHANGELOG.md).
 ## Why
 
 - Use the same `notify.send_message` action as other Home Assistant notifiers.
-- Build two-way WhatsApp automations from receive events and notify replies.
-- Pair one sender and choose synced contacts or joined groups in the Home Assistant UI.
+- Control Home Assistant from WhatsApp through your own automations, with
+  replies sent back through notify entities.
+
+  <img src="docs/images/ha-bot-chat-example.png" alt="HA bot group chat with a command and reply" width="600">
+
+- Assign a WhatsApp group or person to a notify entity for sending messages,
+  and handle their replies through Home Assistant events.
 - No separate service or container to manage; the paired session survives HA
   restarts.
 
