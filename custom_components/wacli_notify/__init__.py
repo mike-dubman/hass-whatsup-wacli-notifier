@@ -4,6 +4,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 from homeassistant.loader import async_get_integration
 
 from .client import WacliClient, WacliError
@@ -16,6 +17,7 @@ from .installer import InstallError, installed_binary, paths
 from .services import register_media_action
 
 PLATFORMS = [Platform.NOTIFY]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:

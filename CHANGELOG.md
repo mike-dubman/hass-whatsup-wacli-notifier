@@ -2,7 +2,8 @@
 
 ## 2026.12.27
 
-- Add Marketplace catalog and hassfest validation in CI.
+- Add Marketplace catalog and hassfest validation in CI, with required
+  integration metadata and a config-entry-only schema.
 - Classify the integration as a cloud chat app for Marketplace browsing.
 - Clarify the currently supported Home Assistant host architecture.
 

@@ -671,6 +671,10 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         ha_exceptions = types.ModuleType("homeassistant.exceptions")
         ha_exceptions.ConfigEntryAuthFailed = type("ConfigEntryAuthFailed", (Exception,), {})
         ha_exceptions.ConfigEntryNotReady = type("ConfigEntryNotReady", (Exception,), {})
+        ha_helpers = types.ModuleType("homeassistant.helpers")
+        ha_config_validation = types.ModuleType("homeassistant.helpers.config_validation")
+        ha_config_validation.config_entry_only_config_schema = lambda domain: ("config_entry_only", domain)
+        ha_helpers.config_validation = ha_config_validation
         ha_loader = types.ModuleType("homeassistant.loader")
         ha_loader.async_get_integration = AsyncMock()
         services = types.ModuleType("wacli_notify.services")
@@ -684,6 +688,8 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
             "homeassistant.const": ha_const,
             "homeassistant.core": ha_core,
             "homeassistant.exceptions": ha_exceptions,
+            "homeassistant.helpers": ha_helpers,
+            "homeassistant.helpers.config_validation": ha_config_validation,
             "homeassistant.loader": ha_loader,
             "wacli_notify.services": services,
             "wacli_notify.inbound": inbound,
@@ -695,6 +701,7 @@ class MigrationTests(unittest.IsolatedAsyncioTestCase):
         modules["wacli_notify"] = integration
         with patch.dict(sys.modules, modules):
             spec.loader.exec_module(integration)
+        self.assertEqual(integration.CONFIG_SCHEMA, ("config_entry_only", "wacli_notify"))
 
         entry = types.SimpleNamespace(
             version=1, entry_id="existing-id",
