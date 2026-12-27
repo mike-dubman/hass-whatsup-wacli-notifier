@@ -26,7 +26,11 @@ See the [spec](spec.md) and [changelog](CHANGELOG.md).
 - No separate service or container to manage; the paired session survives HA
   restarts.
 
+<!-- ha-marketplace:exclude-start -->
 ## Install
+
+Home Assistant must run on Linux x86_64 (amd64) or aarch64 (arm64).
+The installer selects the matching verified static `wacli` binary.
 
 1. In Home Assistant, open **Settings > Marketplace > Add from link**. Enter
    `https://github.com/mike-dubman/hass-whatsup-wacli-notifier` and select
@@ -53,6 +57,7 @@ See the [spec](spec.md) and [changelog](CHANGELOG.md).
 7. Send `/status` in that group to receive the integration version, destination
    types and names, and notify entity IDs. Messages sent from the paired phone
    qualify; messages sent by this installation are excluded to prevent reply loops.
+<!-- ha-marketplace:exclude-end -->
 
 ## Examples
 

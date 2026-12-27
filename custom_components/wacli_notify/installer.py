@@ -20,7 +20,16 @@ def paths(config_dir: str) -> tuple[Path, Path]:
 
 
 def _metadata() -> dict:
-    return json.loads(Path(__file__).with_name("binary.json").read_text(encoding="utf-8"))
+    architecture = platform.machine().lower()
+    filename = {
+        "x86_64": "binary.json",
+        "amd64": "binary.json",
+        "aarch64": "binary-arm64.json",
+        "arm64": "binary-arm64.json",
+    }.get(architecture)
+    if filename is None:
+        raise InstallError(f"Unsupported Linux architecture: {architecture}")
+    return json.loads(Path(__file__).with_name(filename).read_text(encoding="utf-8"))
 
 
 def _sha256(path: Path) -> str:
@@ -32,8 +41,8 @@ def _sha256(path: Path) -> str:
 
 
 def _verified_metadata() -> tuple[str, str]:
-    if platform.system() != "Linux" or platform.machine() != "x86_64":
-        raise InstallError("This release supports only Linux amd64")
+    if platform.system() != "Linux":
+        raise InstallError("This release supports only Linux")
     metadata = _metadata()
     url = metadata.get("url", "")
     expected = metadata.get("sha256", "")

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.12.27
+
+- Add Marketplace catalog and hassfest validation in CI, with required
+  integration metadata and a config-entry-only schema.
+- Classify the integration as a cloud chat app for Marketplace browsing.
+- Clarify the currently supported Home Assistant host architecture.
+- Add native ARM64 builds and checksummed artifacts alongside amd64.
+- Ship a 256x256 integration icon for Home Assistant brand validation.
+
 ## Unreleased
 
 - Replace household-specific slash-command events with a built-in, authorized

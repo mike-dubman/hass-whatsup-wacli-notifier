@@ -8,6 +8,8 @@ import re
 import zipfile
 from datetime import date
 
+BINARIES = {"amd64": "binary.json", "arm64": "binary-arm64.json"}
+
 
 def version_from_tag(tag: str, channel: str = "stable") -> str:
     """Require a dated stable tag or a PR beta tag for the chosen channel."""
@@ -38,29 +40,31 @@ def main() -> None:
     tag = os.environ["TAG"]
     version = version_from_tag(tag, os.environ.get("RELEASE_CHANNEL", "stable"))
     repository = os.environ["REPOSITORY"]
-    binary = pathlib.Path("dist/wacli-linux-amd64")
     component = pathlib.Path("custom_components/wacli_notify")
     manifest = json.loads((component / "manifest.json").read_text(encoding="utf-8"))
     if manifest["version"] != version:
         raise ValueError("Release tag must match the integration manifest version")
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    source_metadata = json.loads((component / "binary.json").read_text(encoding="utf-8"))
-    source_url = source_metadata.get("url", "")
-    if (
-        source_metadata.get("version") != version
-        or source_metadata.get("sha256") != digest
-        or not source_url.startswith(f"https://github.com/{repository}/releases/download/")
-        or not source_url.endswith("/wacli-linux-amd64")
-    ):
-        raise ValueError("Source binary metadata must pin the built binary in this repository")
-    metadata = {
-        "version": version,
-        "url": f"https://github.com/{repository}/releases/download/{tag}/wacli-linux-amd64",
-        "sha256": digest,
-    }
+    metadata = {}
+    for architecture, filename in BINARIES.items():
+        binary_name = f"wacli-linux-{architecture}"
+        digest = hashlib.sha256((pathlib.Path("dist") / binary_name).read_bytes()).hexdigest()
+        source = json.loads((component / filename).read_text(encoding="utf-8"))
+        source_url = source.get("url", "")
+        if (
+            source.get("version") != version
+            or source.get("sha256") != digest
+            or not source_url.startswith(f"https://github.com/{repository}/releases/download/")
+            or not source_url.endswith(f"/{binary_name}")
+        ):
+            raise ValueError(f"Source binary metadata must pin the built {architecture} binary")
+        metadata[filename] = {
+            "version": version,
+            "url": f"https://github.com/{repository}/releases/download/{tag}/{binary_name}",
+            "sha256": digest,
+        }
     files = {
         str(path.relative_to(component)): (
-            json.dumps(metadata).encode() if path.name == "binary.json" else path.read_bytes()
+            json.dumps(metadata[path.name]).encode() if path.name in metadata else path.read_bytes()
         )
         for path in component.rglob("*")
         if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"
@@ -79,7 +83,8 @@ def main() -> None:
                 raise RuntimeError(f"{name} failed integrity check")
             if prefix + "translations/en.json" not in archive.namelist():
                 raise RuntimeError(f"{name} is missing the English HA translation")
-    print(f"Pinned binary SHA-256: {digest}")
+    for filename, item in metadata.items():
+        print(f"Pinned {filename} SHA-256: {item['sha256']}")
 
 
 if __name__ == "__main__":
