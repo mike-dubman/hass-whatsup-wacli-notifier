@@ -13,6 +13,7 @@ COMPONENT = Path("custom_components/wacli_notify")
 ZIP_NAME = "hass-whatsup-wacli-notifier.zip"
 HACS_ZIP_NAME = "wacli_notify-hacs.zip"
 BINARY_NAME = "wacli-linux-amd64"
+ARM_BINARY_NAME = "wacli-linux-arm64"
 
 
 def release_files(directory: Path, tag: str, repository: str, compare_source: bool) -> str:
@@ -23,6 +24,12 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
     if not (directory / "LICENSE.wacli").is_file():
         raise ValueError("Missing upstream license")
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    arm_binary = directory / ARM_BINARY_NAME
+    arm_digest = None
+    if arm_binary.exists():
+        if not arm_binary.is_file() or not 0 < arm_binary.stat().st_size <= 64 * 1024 * 1024:
+            raise ValueError("Missing or oversized arm64 beta binary")
+        arm_digest = hashlib.sha256(arm_binary.read_bytes()).hexdigest()
     with ZipFile(directory / ZIP_NAME) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or not names:
@@ -40,6 +47,7 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
         if archive.testzip() is not None:
             raise ValueError("Release ZIP has a corrupt entry")
         metadata_path = str(COMPONENT / "binary.json")
+        arm_metadata_path = str(COMPONENT / "binary-arm64.json")
         manifest_path = str(COMPONENT / "manifest.json")
         if (
             metadata_path not in names
@@ -48,6 +56,8 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
             or str(COMPONENT / "LICENSE") not in names
         ):
             raise ValueError("Release ZIP is missing metadata")
+        if (arm_metadata_path in names) != (arm_digest is not None):
+            raise ValueError("Arm64 binary and release metadata must be present together")
         metadata = json.loads(archive.read(metadata_path))
         manifest = json.loads(archive.read(manifest_path))
         version = version_from_tag(tag, "beta")
@@ -57,6 +67,12 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
             "sha256": digest,
         }:
             raise ValueError("Release metadata does not match binary, repository and tag")
+        if arm_digest is not None and json.loads(archive.read(arm_metadata_path)) != {
+            "version": version,
+            "url": f"https://github.com/{repository}/releases/download/{tag}/{ARM_BINARY_NAME}",
+            "sha256": arm_digest,
+        }:
+            raise ValueError("Arm64 release metadata does not match binary, repository and tag")
         if compare_source:
             source_files = {
                 str(path): path.read_bytes()
