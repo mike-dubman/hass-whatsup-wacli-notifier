@@ -260,11 +260,12 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
 
     def test_architecture_selects_matching_metadata(self):
+        version = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))["version"]
         for architecture, filename in (("x86_64", "binary.json"), ("aarch64", "binary-arm64.json")):
             with self.subTest(architecture=architecture), patch.object(
                 installer.platform, "machine", return_value=architecture
             ):
-                self.assertEqual(installer._metadata()["version"], "2026.12.27")
+                self.assertEqual(installer._metadata()["version"], version)
                 self.assertTrue(installer._metadata()["url"].endswith(
                     "/wacli-linux-arm64" if filename == "binary-arm64.json" else "/wacli-linux-amd64"
                 ))
