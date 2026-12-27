@@ -106,6 +106,27 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "HACS ZIP file list differs"):
                 release_files(directory, tag, "example/project", compare_source=False)
 
+    def test_trusted_publisher_checks_optional_arm64_artifact(self):
+        tag = f"v{VERSION}-pr12-345"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.make_beta(directory, tag)
+            arm_binary = b"sample arm64 binary"
+            (directory / "wacli-linux-arm64").write_bytes(arm_binary)
+            metadata = {
+                "version": VERSION,
+                "url": f"https://github.com/example/project/releases/download/{tag}/wacli-linux-arm64",
+                "sha256": hashlib.sha256(arm_binary).hexdigest(),
+            }
+            with zipfile.ZipFile(directory / ZIP_NAME, "a") as archive:
+                archive.writestr(str(COMPONENT / "binary-arm64.json"), json.dumps(metadata))
+            with zipfile.ZipFile(directory / HACS_ZIP_NAME, "a") as archive:
+                archive.writestr("binary-arm64.json", json.dumps(metadata))
+            self.assertEqual(release_files(directory, tag, "example/project", compare_source=False), VERSION)
+            (directory / "wacli-linux-arm64").write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "Arm64 release metadata does not match"):
+                release_files(directory, tag, "example/project", compare_source=False)
+
 
 if __name__ == "__main__":
     unittest.main()
