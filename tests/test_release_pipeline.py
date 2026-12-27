@@ -119,6 +119,15 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Release metadata does not match"):
                 release_files(directory, tag, "example/project", compare_source=False)
 
+    def test_beta_rejects_missing_arm64_binary(self):
+        tag = f"v{VERSION}-pr12-345"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.make_beta(directory, tag)
+            (directory / BINARY_NAMES["arm64"]).unlink()
+            with self.assertRaisesRegex(ValueError, "Missing or oversized arm64 beta binary"):
+                release_files(directory, tag, "example/project", compare_source=False)
+
 
 if __name__ == "__main__":
     unittest.main()
