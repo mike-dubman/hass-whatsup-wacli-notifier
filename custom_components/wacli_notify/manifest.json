@@ -1,7 +1,9 @@
 {
   "domain": "wacli_notify",
   "name": "hass-whatsup-wacli-notifier",
-  "version": "2026.12.25",
+  "version": "2026.12.27",
+  "categories": ["messaging_notifications.chat_apps"],
+  "connectivity": ["cloud"],
   "documentation": "https://github.com/mike-dubman/hass-whatsup-wacli-notifier",
   "issue_tracker": "https://github.com/mike-dubman/hass-whatsup-wacli-notifier/issues",
   "codeowners": ["@mike-dubman"],

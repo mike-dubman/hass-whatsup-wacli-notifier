@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.27
+
+- Add Marketplace catalog and hassfest validation in CI.
+- Classify the integration as a cloud chat app for Marketplace browsing.
+- Clarify the currently supported Home Assistant host architecture.
+
 ## Unreleased
 
 - Replace household-specific slash-command events with a built-in, authorized
