@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-and-build:
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -23,11 +23,61 @@ jobs:
           persist-credentials: false
       - name: Test integration logic
         run: python3 -m unittest discover -s tests -v
-      - name: Build pinned static wacli for PR beta
-        if: github.event_name == 'pull_request'
+
+  build:
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build native static wacli
+        env:
+          WACLI_ARCH: ${{ matrix.architecture }}
         run: sh scripts/build_static.sh
+      - name: Keep architecture-specific license copy
+        env:
+          WACLI_ARCH: ${{ matrix.architecture }}
+        run: mv dist/LICENSE.wacli "dist/LICENSE.wacli-$WACLI_ARCH"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: build-${{ matrix.architecture }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            dist/wacli-linux-${{ matrix.architecture }}
+            dist/LICENSE.wacli-${{ matrix.architecture }}
+
+  package-beta:
+    if: github.event_name == 'pull_request'
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+      - name: Check both builds use the same upstream license
+        run: |
+          cmp dist/LICENSE.wacli-amd64 dist/LICENSE.wacli-arm64
+          cp dist/LICENSE.wacli-amd64 dist/LICENSE.wacli
       - name: Package PR beta
-        if: github.event_name == 'pull_request'
         env:
           REPOSITORY: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -46,7 +96,6 @@ jobs:
             '{pr:$pr, run_id:$run_id, sha:$sha, head_repository:$head_repository, head_ref:$head_ref, version:$version}' \
             > dist/candidate.json
       - uses: actions/upload-artifact@v6
-        if: github.event_name == 'pull_request'
         with:
           name: beta-bundle
           retention-days: 14
@@ -54,6 +103,7 @@ jobs:
           path: |
             dist/candidate.json
             dist/wacli-linux-amd64
+            dist/wacli-linux-arm64
             dist/hass-whatsup-wacli-notifier.zip
             dist/wacli_notify-hacs.zip
             dist/LICENSE.wacli

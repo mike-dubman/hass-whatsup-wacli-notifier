@@ -10,11 +10,12 @@ promotes its beta to a stable release. Do not manually retag a beta or run
 1. Choose a new `YYYY.MM.DD` version. Stable tag `vYYYY.MM.DD` must not already
    exist; the repository permits only one stable release per date.
 2. Update `version` in
-   [manifest.json](custom_components/wacli_notify/manifest.json) and
-   [binary.json](custom_components/wacli_notify/binary.json). If the pinned
-   `wacli` binary is unchanged, keep its existing verified URL and SHA-256 in
-   `binary.json`. If it changes, publish and verify a new static artifact before
-   updating that pin. Packaging replaces the URL with the candidate's tag.
+   [manifest.json](custom_components/wacli_notify/manifest.json),
+   [binary.json](custom_components/wacli_notify/binary.json), and
+   [binary-arm64.json](custom_components/wacli_notify/binary-arm64.json).
+   Keep the verified URL and SHA-256 for unchanged binaries. If a binary
+   changes, build and verify it on its native runner before updating that pin.
+   Packaging replaces both URLs with the candidate's tag.
 3. Add a `## YYYY.MM.DD` section to [CHANGELOG.md](CHANGELOG.md) with the
    features that will ship. The stable workflow uses this section verbatim as
    release notes; an `Unreleased` section is not included.
@@ -56,7 +57,7 @@ critical alerts.
    approve the `official-release` environment with **Review deployments** in
    GitHub Actions. The publish job then tests the merged source, compares its
    integration package with the beta, rebuilds the static binary and compares
-   it byte-for-byte with the beta binary, and publishes `vYYYY.MM.DD` with the
+   each byte-for-byte with the matching beta binary, and publishes `vYYYY.MM.DD` with the
    dated changelog notes. The environment allows deployments only from `main`.
 
 If approving from the CLI, use the run ID from the workflow URL. There is no
@@ -76,7 +77,7 @@ gh run view "$RUN_ID"
 gh release view "vYYYY.MM.DD" --json isPrerelease,assets,url
 ```
 
-The stable release should contain `wacli-linux-amd64`,
+The stable release should contain `wacli-linux-amd64`, `wacli-linux-arm64`,
 `hass-whatsup-wacli-notifier.zip`, `wacli_notify-hacs.zip`, and
 `LICENSE.wacli`. A failed or rejected promotion leaves the beta intact; fix
 the cause and rerun the workflow rather than bypassing its checks.

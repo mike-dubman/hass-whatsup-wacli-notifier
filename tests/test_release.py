@@ -31,20 +31,20 @@ class ReleaseTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
         )
-        metadata = json.loads(
-            (ROOT / "custom_components/wacli_notify/binary.json").read_text(encoding="utf-8")
-        )
         self.assertFalse(hacs.get("zip_release", False))
         self.assertNotIn("filename", hacs)
         self.assertFalse(hacs.get("hide_default_branch", False))
         self.assertEqual(manifest["codeowners"], ["@mike-dubman"])
-        self.assertEqual(metadata["version"], manifest["version"])
-        self.assertTrue(
-            metadata["url"].startswith(
-                "https://github.com/mike-dubman/hass-whatsup-wacli-notifier/releases/download/"
+        for architecture, filename in (("amd64", "binary.json"), ("arm64", "binary-arm64.json")):
+            metadata = json.loads(
+                (ROOT / "custom_components/wacli_notify" / filename).read_text(encoding="utf-8")
             )
-        )
-        self.assertRegex(metadata["sha256"], r"^[0-9a-f]{64}$")
+            self.assertEqual(metadata["version"], manifest["version"])
+            self.assertTrue(metadata["url"].startswith(
+                "https://github.com/mike-dubman/hass-whatsup-wacli-notifier/releases/download/"
+            ))
+            self.assertTrue(metadata["url"].endswith(f"/wacli-linux-{architecture}"))
+            self.assertRegex(metadata["sha256"], r"^[0-9a-f]{64}$")
 
     def test_date_tag(self):
         self.assertEqual(package_release.version_from_tag("v2026.12.24"), "2026.12.24")
@@ -77,18 +77,23 @@ class ReleaseTests(unittest.TestCase):
             component = root / "custom_components/wacli_notify"
             component.mkdir(parents=True)
             (component / "manifest.json").write_text(json.dumps({"version": "2026.12.24"}))
-            digest = hashlib.sha256(b"binary").hexdigest()
-            source_metadata = {
-                "version": "2026.12.24",
-                "url": "https://github.com/example/project/releases/download/v2026.12.24-pr1-1/wacli-linux-amd64",
-                "sha256": digest,
-            }
-            (component / "binary.json").write_text(json.dumps(source_metadata))
+            source_metadata = {}
+            for architecture, filename, payload in (
+                ("amd64", "binary.json", b"binary"),
+                ("arm64", "binary-arm64.json", b"arm binary"),
+            ):
+                source_metadata[filename] = {
+                    "version": "2026.12.24",
+                    "url": f"https://github.com/example/project/releases/download/v2026.12.24-pr1-1/wacli-linux-{architecture}",
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+                (component / filename).write_text(json.dumps(source_metadata[filename]))
             translations = component / "translations"
             translations.mkdir()
             (translations / "en.json").write_text("{}")
             (root / "dist").mkdir()
             (root / "dist/wacli-linux-amd64").write_bytes(b"binary")
+            (root / "dist/wacli-linux-arm64").write_bytes(b"arm binary")
             (root / "LICENSE").write_text("sample MIT license", encoding="utf-8")
             previous = Path.cwd()
             try:
@@ -101,27 +106,30 @@ class ReleaseTests(unittest.TestCase):
                     manifest = json.loads(
                         archive.read("custom_components/wacli_notify/manifest.json")
                     )
-                    metadata = json.loads(
-                        archive.read("custom_components/wacli_notify/binary.json")
-                    )
+                    metadata = {filename: json.loads(archive.read(f"custom_components/wacli_notify/{filename}"))
+                                for filename in source_metadata}
                     license_text = archive.read("custom_components/wacli_notify/LICENSE")
                 self.assertEqual(manifest["version"], "2026.12.24")
-                self.assertEqual(metadata["version"], "2026.12.24")
                 self.assertEqual(license_text, b"sample MIT license")
-                self.assertIn("/v2026.12.24/", metadata["url"])
+                for filename, item in metadata.items():
+                    self.assertEqual(item["version"], "2026.12.24")
+                    self.assertIn("/v2026.12.24/", item["url"])
+                    self.assertEqual(item["sha256"], source_metadata[filename]["sha256"])
                 with zipfile.ZipFile(root / "dist/wacli_notify-hacs.zip") as archive:
                     self.assertIn("manifest.json", archive.namelist())
                     self.assertIn("binary.json", archive.namelist())
+                    self.assertIn("binary-arm64.json", archive.namelist())
                     self.assertIn("translations/en.json", archive.namelist())
                     self.assertEqual(archive.read("LICENSE"), b"sample MIT license")
-                    self.assertEqual(json.loads(archive.read("binary.json")), metadata)
+                    for filename, item in metadata.items():
+                        self.assertEqual(json.loads(archive.read(filename)), item)
                 with patch.dict(
                     os.environ, {"TAG": "v2026.12.25", "REPOSITORY": "example/project"}
                 ):
                     with self.assertRaisesRegex(ValueError, "match"):
                         package_release.main()
-                source_metadata["sha256"] = "0" * 64
-                (component / "binary.json").write_text(json.dumps(source_metadata))
+                source_metadata["binary-arm64.json"]["sha256"] = "0" * 64
+                (component / "binary-arm64.json").write_text(json.dumps(source_metadata["binary-arm64.json"]))
                 with patch.dict(
                     os.environ, {"TAG": "v2026.12.24", "REPOSITORY": "example/project"}
                 ):

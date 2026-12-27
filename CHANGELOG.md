@@ -6,6 +6,7 @@
   integration metadata and a config-entry-only schema.
 - Classify the integration as a cloud chat app for Marketplace browsing.
 - Clarify the currently supported Home Assistant host architecture.
+- Add native ARM64 builds and checksummed artifacts alongside amd64.
 
 ## Unreleased
 

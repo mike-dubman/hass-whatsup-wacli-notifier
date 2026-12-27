@@ -29,7 +29,8 @@ See the [spec](spec.md) and [changelog](CHANGELOG.md).
 <!-- ha-marketplace:exclude-start -->
 ## Install
 
-Home Assistant must run on Linux x86_64 (amd64). This release does not support ARM hosts.
+Home Assistant must run on Linux x86_64 (amd64) or aarch64 (arm64).
+The installer selects the matching verified static `wacli` binary.
 
 1. In Home Assistant, open **Settings > Marketplace > Add from link**. Enter
    `https://github.com/mike-dubman/hass-whatsup-wacli-notifier` and select

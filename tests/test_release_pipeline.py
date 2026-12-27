@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from release_checks import BINARY_NAME, COMPONENT, HACS_ZIP_NAME, ZIP_NAME, check_beta, check_promotion, release_files
+from release_checks import BINARY_NAMES, COMPONENT, HACS_ZIP_NAME, ZIP_NAME, check_beta, check_promotion, release_files
 from release_notes import notes_for
 
 VERSION = json.loads((COMPONENT / "manifest.json").read_text(encoding="utf-8"))["version"]
@@ -25,19 +25,23 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(notes_for(manifest["version"], changelog).startswith("- "))
 
     def make_beta(self, directory: Path, tag: str) -> None:
-        binary = b"sample static binary"
-        (directory / BINARY_NAME).write_bytes(binary)
+        binaries = {"amd64": b"sample amd64 binary", "arm64": b"sample arm64 binary"}
+        for architecture, binary_name in BINARY_NAMES.items():
+            (directory / binary_name).write_bytes(binaries[architecture])
         (directory / "LICENSE.wacli").write_text("sample license", encoding="utf-8")
         metadata = {
-            "version": VERSION,
-            "url": f"https://github.com/example/project/releases/download/{tag}/{BINARY_NAME}",
-            "sha256": hashlib.sha256(binary).hexdigest(),
+            filename: {
+                "version": VERSION,
+                "url": f"https://github.com/example/project/releases/download/{tag}/{BINARY_NAMES[architecture]}",
+                "sha256": hashlib.sha256(binaries[architecture]).hexdigest(),
+            }
+            for architecture, filename in (("amd64", "binary.json"), ("arm64", "binary-arm64.json"))
         }
         with zipfile.ZipFile(directory / ZIP_NAME, "w") as archive:
             for path in COMPONENT.rglob("*"):
                 if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                     continue
-                content = json.dumps(metadata).encode() if path.name == "binary.json" else path.read_bytes()
+                content = json.dumps(metadata[path.name]).encode() if path.name in metadata else path.read_bytes()
                 archive.writestr(str(path), content)
             archive.writestr(str(COMPONENT / "LICENSE"), (ROOT / "LICENSE").read_bytes())
         with zipfile.ZipFile(directory / ZIP_NAME) as manual, zipfile.ZipFile(directory / HACS_ZIP_NAME, "w") as hacs:
@@ -104,6 +108,15 @@ class PipelineTests(unittest.TestCase):
             with zipfile.ZipFile(directory / HACS_ZIP_NAME, "a") as archive:
                 archive.writestr("extra.py", b"unreviewed")
             with self.assertRaisesRegex(ValueError, "HACS ZIP file list differs"):
+                release_files(directory, tag, "example/project", compare_source=False)
+
+    def test_beta_rejects_mismatched_arm64_binary(self):
+        tag = f"v{VERSION}-pr12-345"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            self.make_beta(directory, tag)
+            (directory / BINARY_NAMES["arm64"]).write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "Release metadata does not match"):
                 release_files(directory, tag, "example/project", compare_source=False)
 
 

@@ -241,22 +241,37 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(store, Path(config) / "wacli/store")
 
     def test_verified_install_and_offline_restart(self):
-        with tempfile.TemporaryDirectory() as config:
-            payload = b"fake static binary"
-            metadata = {
-                "url": "https://github.com/example/release",
-                "sha256": hashlib.sha256(payload).hexdigest(),
-            }
-            with patch.object(installer.platform, "system", return_value="Linux"), patch.object(
-                installer.platform, "machine", return_value="x86_64"
-            ), patch.object(installer, "_metadata", return_value=metadata), patch.object(
-                installer, "urlopen", side_effect=lambda *_args, **_kwargs: Response(payload)
-            ) as download:
-                binary = installer.ensure_binary(config)
-                self.assertEqual(installer.installed_binary(config), binary)
-            self.assertEqual(download.call_count, 1)
-            self.assertEqual(binary.read_bytes(), payload)
-            self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
+        for architecture in ("x86_64", "aarch64"):
+            with self.subTest(architecture=architecture), tempfile.TemporaryDirectory() as config:
+                payload = b"fake static binary"
+                metadata = {
+                    "url": "https://github.com/example/release",
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                }
+                with patch.object(installer.platform, "system", return_value="Linux"), patch.object(
+                    installer.platform, "machine", return_value=architecture
+                ), patch.object(installer, "_metadata", return_value=metadata), patch.object(
+                    installer, "urlopen", side_effect=lambda *_args, **_kwargs: Response(payload)
+                ) as download:
+                    binary = installer.ensure_binary(config)
+                    self.assertEqual(installer.installed_binary(config), binary)
+                self.assertEqual(download.call_count, 1)
+                self.assertEqual(binary.read_bytes(), payload)
+                self.assertEqual(binary.stat().st_mode & 0o777, 0o700)
+
+    def test_architecture_selects_matching_metadata(self):
+        for architecture, filename in (("x86_64", "binary.json"), ("aarch64", "binary-arm64.json")):
+            with self.subTest(architecture=architecture), patch.object(
+                installer.platform, "machine", return_value=architecture
+            ):
+                self.assertEqual(installer._metadata()["version"], "2026.12.27")
+                self.assertTrue(installer._metadata()["url"].endswith(
+                    "/wacli-linux-arm64" if filename == "binary-arm64.json" else "/wacli-linux-amd64"
+                ))
+        with patch.object(installer.platform, "system", return_value="Linux"), patch.object(
+            installer.platform, "machine", return_value="riscv64"
+        ), self.assertRaisesRegex(installer.InstallError, "Unsupported Linux architecture"):
+            installer._verified_metadata()
 
     def test_checksum_mismatch_does_not_replace_binary_or_store(self):
         with tempfile.TemporaryDirectory() as config:

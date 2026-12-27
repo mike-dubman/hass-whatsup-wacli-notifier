@@ -12,17 +12,20 @@ from package_release import beta_tag, version_from_tag
 COMPONENT = Path("custom_components/wacli_notify")
 ZIP_NAME = "hass-whatsup-wacli-notifier.zip"
 HACS_ZIP_NAME = "wacli_notify-hacs.zip"
-BINARY_NAME = "wacli-linux-amd64"
+BINARY_NAMES = {"amd64": "wacli-linux-amd64", "arm64": "wacli-linux-arm64"}
+METADATA_NAMES = {"amd64": "binary.json", "arm64": "binary-arm64.json"}
 
 
 def release_files(directory: Path, tag: str, repository: str, compare_source: bool) -> str:
     """Check paths, size, checksum and optionally the merged source tree."""
-    binary = directory / BINARY_NAME
-    if not binary.is_file() or not 0 < binary.stat().st_size <= 64 * 1024 * 1024:
-        raise ValueError("Missing or oversized beta binary")
+    digests = {}
+    for architecture, binary_name in BINARY_NAMES.items():
+        binary = directory / binary_name
+        if not binary.is_file() or not 0 < binary.stat().st_size <= 64 * 1024 * 1024:
+            raise ValueError(f"Missing or oversized {architecture} beta binary")
+        digests[architecture] = hashlib.sha256(binary.read_bytes()).hexdigest()
     if not (directory / "LICENSE.wacli").is_file():
         raise ValueError("Missing upstream license")
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
     with ZipFile(directory / ZIP_NAME) as archive:
         names = archive.namelist()
         if len(names) != len(set(names)) or not names:
@@ -39,24 +42,28 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
             raise ValueError("Unexpected release ZIP path")
         if archive.testzip() is not None:
             raise ValueError("Release ZIP has a corrupt entry")
-        metadata_path = str(COMPONENT / "binary.json")
+        metadata_paths = {architecture: str(COMPONENT / filename)
+                          for architecture, filename in METADATA_NAMES.items()}
         manifest_path = str(COMPONENT / "manifest.json")
         if (
-            metadata_path not in names
+            not set(metadata_paths.values()).issubset(names)
             or manifest_path not in names
             or str(COMPONENT / "translations/en.json") not in names
             or str(COMPONENT / "LICENSE") not in names
         ):
             raise ValueError("Release ZIP is missing metadata")
-        metadata = json.loads(archive.read(metadata_path))
         manifest = json.loads(archive.read(manifest_path))
         version = version_from_tag(tag, "beta")
-        if manifest["version"] != version or metadata != {
-            "version": version,
-            "url": f"https://github.com/{repository}/releases/download/{tag}/{BINARY_NAME}",
-            "sha256": digest,
-        }:
-            raise ValueError("Release metadata does not match binary, repository and tag")
+        if manifest["version"] != version:
+            raise ValueError("Release manifest version does not match tag")
+        for architecture, metadata_path in metadata_paths.items():
+            metadata = json.loads(archive.read(metadata_path))
+            if metadata != {
+                "version": version,
+                "url": f"https://github.com/{repository}/releases/download/{tag}/{BINARY_NAMES[architecture]}",
+                "sha256": digests[architecture],
+            }:
+                raise ValueError("Release metadata does not match binary, repository and tag")
         if compare_source:
             source_files = {
                 str(path): path.read_bytes()
@@ -67,7 +74,7 @@ def release_files(directory: Path, tag: str, repository: str, compare_source: bo
             if set(names) != set(source_files):
                 raise ValueError("Beta file list differs from merged source")
             for name, content in source_files.items():
-                if name != metadata_path and archive.read(name) != content:
+                if name not in metadata_paths.values() and archive.read(name) != content:
                     raise ValueError(f"Beta file differs from merged source: {name}")
     with ZipFile(directory / ZIP_NAME) as manual, ZipFile(directory / HACS_ZIP_NAME) as hacs:
         prefix = f"{COMPONENT}/"
