@@ -175,6 +175,8 @@ jobs:
           fi
           cmp dist/rebuilt/wacli-linux-arm64 dist/beta/wacli-linux-arm64
       - name: Rebuild pinned binary from merged source
+        env:
+          WACLI_ARCH: amd64
         run: |
           sh scripts/build_static.sh
           cmp dist/wacli-linux-amd64 dist/beta/wacli-linux-amd64

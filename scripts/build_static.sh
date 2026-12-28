@@ -3,6 +3,7 @@ set -eu
 
 SOURCE_COMMIT=9ea2306036d44679a6b5f7ebb9c0b832d2cb048d
 WACLI_ARCH=${WACLI_ARCH:-amd64}
+export WACLI_ARCH
 case "$WACLI_ARCH" in
   amd64|arm64) ;;
   *) echo "Unsupported build architecture: $WACLI_ARCH" >&2; exit 1 ;;
