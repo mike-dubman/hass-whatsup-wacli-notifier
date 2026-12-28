@@ -36,6 +36,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("environment: official-release", publish)
         self.assertIn("name: official-release-bundle", publish)
         self.assertIn("gh release create \"$TAG\" dist/wacli-linux-amd64 dist/wacli-linux-arm64", publish)
+        self.assertIn('test "$(git rev-parse origin/main)" = "$GITHUB_SHA"', publish)
+        self.assertIn('git diff --quiet "$MERGE_SHA" "$GITHUB_SHA" -- custom_components/wacli_notify CHANGELOG.md', publish)
+        self.assertIn('--target "$GITHUB_SHA"', publish)
 
     def test_source_manifest_uses_calendar_version(self):
         manifest = json.loads(
