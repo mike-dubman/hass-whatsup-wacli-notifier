@@ -44,21 +44,29 @@ critical alerts.
 
 ## Promote to official
 
-1. Merge the PR into `main`. This repository allows squash or rebase merges,
-   not merge commits. Keep the exact beta tag from the final PR head.
-2. Run the protected workflow on `main`, replacing the example tag:
+1. Merge the release PR into `main`. A version-changing merge starts `Official
+   release` automatically. The workflow finds the published beta for that PR's
+   final head commit and checks its tag, version, and merge identity. Ordinary
+   merges without a manifest version change skip release promotion. The
+   environment allows deployments only from `main`.
+2. Open the `Official release` run in GitHub Actions and check the candidate
+   beta and version in `validate`. After the arm64 rebuild succeeds, use
+   **Review deployments** to approve or reject the `official-release`
+   environment. Approval authorizes the release attempt; it does not bypass
+   the merged-source tests, beta comparison, or native binary rebuild checks.
+3. If a release PR was merged before automatic triggering was added, start the
+   same protected workflow manually with its final beta tag, then review the
+   deployment:
 
    ```sh
    BETA_TAG='vYYYY.MM.DD-beta.pr7.g0123456789ab.r123456789'
    gh workflow run official-release.yml --ref main -f beta_tag="$BETA_TAG"
    ```
 
-3. Open the run URL printed by `gh workflow run`. Once `validate` passes,
-   approve the `official-release` environment with **Review deployments** in
-   GitHub Actions. The publish job then tests the merged source, compares its
-   integration package with the beta, rebuilds the static binary and compares
-   each byte-for-byte with the matching beta binary, and publishes `vYYYY.MM.DD` with the
-   dated changelog notes. The environment allows deployments only from `main`.
+The publish job tests the merged source, compares its integration package
+with the beta, rebuilds both static binaries and compares each byte-for-byte
+with the matching beta binary, then publishes `vYYYY.MM.DD` with dated
+changelog notes. Reject an unexpected candidate rather than approving it.
 
 If approving from the CLI, use the run ID from the workflow URL. There is no
 `gh approve` command for this environment:
