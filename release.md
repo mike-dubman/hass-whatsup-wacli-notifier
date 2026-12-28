@@ -65,8 +65,11 @@ critical alerts.
 
 The prepare job tests the merged source, compares its integration package
 with the beta, rebuilds both static binaries and compares each byte-for-byte
-with the matching beta binary. The publish job creates `vYYYY.MM.DD` with
-dated changelog notes. Reject an unexpected candidate rather than approving it.
+with the matching beta binary. The publish job checks that `main` has not moved
+since the run started and that its integration and changelog still match the
+reviewed candidate. It then tags that current `main` commit and creates
+`vYYYY.MM.DD` with dated changelog notes. Reject an unexpected candidate
+rather than approving it.
 
 If approving from the CLI, use the run ID from the workflow URL. There is no
 `gh approve` command for this environment:
