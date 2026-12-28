@@ -50,10 +50,10 @@ critical alerts.
    merges without a manifest version change skip release promotion. The
    environment allows deployments only from `main`.
 2. Open the `Official release` run in GitHub Actions and check the candidate
-   beta and version in `validate`. After the arm64 rebuild succeeds, use
+   beta and version in `validate`. After `prepare` completes the tests, binary
+   comparisons, and packaging, use
    **Review deployments** to approve or reject the `official-release`
-   environment. Approval authorizes the release attempt; it does not bypass
-   the merged-source tests, beta comparison, or native binary rebuild checks.
+   environment. Approval publishes the already-verified bundle.
 3. If a release PR was merged before automatic triggering was added, start the
    same protected workflow manually with its final beta tag, then review the
    deployment:
@@ -63,10 +63,10 @@ critical alerts.
    gh workflow run official-release.yml --ref main -f beta_tag="$BETA_TAG"
    ```
 
-The publish job tests the merged source, compares its integration package
+The prepare job tests the merged source, compares its integration package
 with the beta, rebuilds both static binaries and compares each byte-for-byte
-with the matching beta binary, then publishes `vYYYY.MM.DD` with dated
-changelog notes. Reject an unexpected candidate rather than approving it.
+with the matching beta binary. The publish job creates `vYYYY.MM.DD` with
+dated changelog notes. Reject an unexpected candidate rather than approving it.
 
 If approving from the CLI, use the run ID from the workflow URL. There is no
 `gh approve` command for this environment:

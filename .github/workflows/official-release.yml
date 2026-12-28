@@ -123,13 +123,10 @@ jobs:
           if-no-files-found: error
           path: dist/wacli-linux-arm64
 
-  publish:
+  prepare:
     needs: [validate, rebuild-arm64]
     if: needs.validate.outputs.release_needed == 'true'
     runs-on: ubuntu-latest
-    environment: official-release
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -181,6 +178,8 @@ jobs:
           sh scripts/build_static.sh
           cmp dist/wacli-linux-amd64 dist/beta/wacli-linux-amd64
           cmp dist/LICENSE.wacli dist/beta/LICENSE.wacli
+      - name: Stage verified arm64 binary for packaging
+        run: cp dist/beta/wacli-linux-arm64 dist/wacli-linux-arm64
       - name: Package official release with dated changelog notes
         env:
           REPOSITORY: ${{ github.repository }}
@@ -189,6 +188,40 @@ jobs:
           export TAG="v${VERSION}" RELEASE_CHANNEL=stable
           python3 scripts/package_release.py
           python3 scripts/release_notes.py "$VERSION" > dist/release-notes.md
+      - uses: actions/upload-artifact@v6
+        with:
+          name: official-release-bundle
+          if-no-files-found: error
+          path: |
+            dist/wacli-linux-amd64
+            dist/wacli-linux-arm64
+            dist/hass-whatsup-wacli-notifier.zip
+            dist/wacli_notify-hacs.zip
+            dist/LICENSE.wacli
+            dist/release-notes.md
+
+  publish:
+    needs: [validate, prepare]
+    if: needs.validate.outputs.release_needed == 'true'
+    runs-on: ubuntu-latest
+    environment: official-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm candidate remains on main
+        env:
+          MERGE_SHA: ${{ needs.validate.outputs.merge_sha }}
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$MERGE_SHA" origin/main
+      - uses: actions/download-artifact@v6
+        with:
+          name: official-release-bundle
+          path: dist
       - name: Publish stable release after environment approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,7 +233,7 @@ jobs:
             echo "Stable tag already exists: $TAG" >&2
             exit 1
           fi
-          gh release create "$TAG" dist/wacli-linux-amd64 dist/beta/wacli-linux-arm64 \
+          gh release create "$TAG" dist/wacli-linux-amd64 dist/wacli-linux-arm64 \
             dist/hass-whatsup-wacli-notifier.zip dist/wacli_notify-hacs.zip dist/LICENSE.wacli \
             --repo "$GITHUB_REPOSITORY" --target "$MERGE_SHA" \
             --title "$VERSION" --notes-file dist/release-notes.md

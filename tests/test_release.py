@@ -25,6 +25,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("- name: Rebuild pinned binary from merged source\n        env:\n          WACLI_ARCH: amd64", workflow)
         self.assertIn("WACLI_ARCH=${WACLI_ARCH:-amd64}\nexport WACLI_ARCH", build_script)
 
+    def test_official_release_packages_both_binaries_before_approval(self):
+        workflow = (ROOT / ".github/workflows/official-release.yml").read_text(encoding="utf-8")
+        prepare, publish = workflow.split("\n  publish:\n", 1)
+        self.assertIn("\n  prepare:\n", prepare)
+        self.assertIn("cp dist/beta/wacli-linux-arm64 dist/wacli-linux-arm64", prepare)
+        self.assertIn("python3 scripts/package_release.py", prepare)
+        self.assertIn("dist/wacli-linux-arm64", prepare)
+        self.assertNotIn("environment: official-release", prepare)
+        self.assertIn("environment: official-release", publish)
+        self.assertIn("name: official-release-bundle", publish)
+        self.assertIn("gh release create \"$TAG\" dist/wacli-linux-amd64 dist/wacli-linux-arm64", publish)
+
     def test_source_manifest_uses_calendar_version(self):
         manifest = json.loads(
             (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
