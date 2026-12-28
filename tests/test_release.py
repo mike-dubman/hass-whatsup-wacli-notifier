@@ -19,6 +19,12 @@ SPEC.loader.exec_module(package_release)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_official_amd64_build_passes_architecture_into_container(self):
+        workflow = (ROOT / ".github/workflows/official-release.yml").read_text(encoding="utf-8")
+        build_script = (ROOT / "scripts/build_static.sh").read_text(encoding="utf-8")
+        self.assertIn("- name: Rebuild pinned binary from merged source\n        env:\n          WACLI_ARCH: amd64", workflow)
+        self.assertIn("WACLI_ARCH=${WACLI_ARCH:-amd64}\nexport WACLI_ARCH", build_script)
+
     def test_source_manifest_uses_calendar_version(self):
         manifest = json.loads(
             (ROOT / "custom_components/wacli_notify/manifest.json").read_text(encoding="utf-8")
